@@ -345,7 +345,7 @@ try{
 
 const r =
 await fetch(
-"/api/scan?interval="
+"/api/scan?market="+encodeURIComponent(selectedMarket)+"&interval="
 +encodeURIComponent(interval),
 {
 cache:"no-store"
