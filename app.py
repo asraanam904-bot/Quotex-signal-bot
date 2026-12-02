@@ -34,6 +34,7 @@ SCAN_RESULT_CACHE = {}
 REFRESH_EVERY = {"1min": 55, "5min": 260}
 OTC_SYMBOL_CACHE = {"symbols": [], "fetched_at": 0}
 OTC_SYMBOL_REFRESH_SECONDS = 15 * 60
+REAL_SYMBOL_CACHE = {"symbols": [], "fetched_at": 0}
 
 
 def _budget_reset_if_needed():
@@ -43,11 +44,11 @@ def _budget_reset_if_needed():
         DAILY_CALLS_DATE = today
         DAILY_CALLS = 0
 
-def _cache_key(symbol, interval):
-    return (symbol, interval)
+def _cache_key(symbol, interval, venue="quotex"):
+    return (venue, symbol, interval)
 
-def _cached_candles(symbol, interval):
-    item = CANDLE_CACHE.get(_cache_key(symbol, interval))
+def _cached_candles(symbol, interval, venue="quotex"):
+    item = CANDLE_CACHE.get(_cache_key(symbol, interval, venue))
     if not item:
         return None, None
     age = time.time() - item["fetched_at"]
@@ -483,39 +484,33 @@ def get_open_otc_symbols(force_refresh=False):
     return symbols
 
 
-def fetch_market_candles(symbol, interval, force_refresh=False):
-    """Fetch Quotex OHLC history from OTCharts; analyze only fresh closed candles."""
+def fetch_market_candles(symbol, interval, force_refresh=False, venue="quotex"):
+    """Fetch candles from the selected OTCharts book."""
     global DAILY_CALLS
-    if interval not in ("1min", "5min"):
-        raise ValueError("Only 1min and 5min are supported")
-    symbol = normalize_otc_symbol(symbol)
+    if interval not in ("1min", "5min"): raise ValueError("Only 1min and 5min are supported")
+    if venue == "quotex": symbol = normalize_otc_symbol(symbol)
+    elif venue == "quotex_live":
+        symbol = str(symbol or "").strip().upper()
+        if not symbol: raise ValueError("A Quotex live symbol is required")
+    else: raise ValueError("Unsupported OTCharts book")
     _budget_reset_if_needed()
-    cached, age = _cached_candles(symbol, interval)
-    if cached is not None and not force_refresh:
-        return cached
-    if not _refresh_allowed():
-        raise RuntimeError("OTCharts safety budget reached; refusing to signal from stale candles")
-    if not OTC_KEY:
-        raise RuntimeError("OTCHARTS_API_KEY is missing from Render Environment")
-    response = requests.get("https://otcharts.com/v1/candles",
-        params={"venue": "quotex", "symbol": symbol, "tf": str(interval_seconds(interval)), "limit": 100},
-        headers={"Authorization": f"Bearer {OTC_KEY}", "Accept": "application/json"}, timeout=15)
+    cached, age = _cached_candles(symbol, interval, venue)
+    if cached is not None and not force_refresh: return cached
+    if not _refresh_allowed(): raise RuntimeError("OTCharts safety budget reached; refusing to signal from stale candles")
+    if not OTC_KEY: raise RuntimeError("OTCHARTS_API_KEY is missing from Render Environment")
+    response = requests.get("https://otcharts.com/v1/candles", params={"venue": venue, "symbol": symbol, "tf": str(interval_seconds(interval)), "limit": 100}, headers={"Authorization": f"Bearer {OTC_KEY}", "Accept": "application/json"}, timeout=15)
     DAILY_CALLS += 1
     response.raise_for_status()
     payload = response.json()
     body = payload.get("data", payload) if isinstance(payload, dict) else {}
     rows = body.get("candles", []) if isinstance(body, dict) else []
-    if not isinstance(rows, list) or not rows:
-        raise RuntimeError("OTCharts returned no candle rows")
+    if not isinstance(rows, list) or not rows: raise RuntimeError("OTCharts returned no candle rows")
     gaps = (body.get("gaps") or {}) if isinstance(body, dict) else {}
-    if int(gaps.get("missingBars") or 0) > 0:
-        raise RuntimeError(f"OTCharts history contains {gaps.get('missingBars')} missing bars; no signal generated")
+    if int(gaps.get("missingBars") or 0) > 0: raise RuntimeError(f"OTCharts history contains {gaps.get('missingBars')} missing bars; no signal generated")
     candles = completed_candles(rows, interval)
-    if len(candles) < 40:
-        raise RuntimeError(f"Only {len(candles)} fresh closed candles received; 40 are required")
-    CANDLE_CACHE[_cache_key(symbol, interval)] = {"candles": candles, "fetched_at": time.time()}
+    if len(candles) < 40: raise RuntimeError(f"Only {len(candles)} fresh closed candles received; 40 are required")
+    CANDLE_CACHE[_cache_key(symbol, interval, venue)] = {"candles": candles, "fetched_at": time.time()}
     return candles
-
 
 def choose_scan_pairs(interval, available_symbols=None):
     symbols = available_symbols or get_open_otc_symbols()
@@ -527,6 +522,26 @@ def choose_scan_pairs(interval, available_symbols=None):
     return [symbols[(start + i) % len(symbols)] for i in range(slots)]
 
 
+def get_open_quotex_live_symbols(force_refresh=False):
+    """Read open instruments from OTCharts Quotex live book."""
+    global DAILY_CALLS
+    cached = REAL_SYMBOL_CACHE["symbols"]
+    if cached and time.time() - REAL_SYMBOL_CACHE["fetched_at"] < OTC_SYMBOL_REFRESH_SECONDS and not force_refresh: return cached
+    if not OTC_KEY: raise RuntimeError("OTCHARTS_API_KEY is missing from Render Environment")
+    if not _refresh_allowed():
+        if cached: return cached
+        raise RuntimeError(_credit_safe_error())
+    response = requests.get("https://otcharts.com/v1/symbols", params={"venue": "quotex_live"}, headers={"Authorization": f"Bearer {OTC_KEY}", "Accept": "application/json"}, timeout=15)
+    DAILY_CALLS += 1
+    response.raise_for_status()
+    payload = response.json()
+    body = payload.get("data", payload) if isinstance(payload, dict) else {}
+    rows = body.get("symbols", []) if isinstance(body, dict) else []
+    if not isinstance(rows, list): raise RuntimeError("Unexpected OTCharts Quotex live symbols response")
+    symbols = [str(row.get("symbol", "")).strip() for row in rows if isinstance(row, dict) and row.get("isOtc") is False and row.get("open") is True and row.get("symbol")]
+    if not symbols: raise RuntimeError("OTCharts currently reports no open Quotex real-market instruments")
+    REAL_SYMBOL_CACHE.update({"symbols": symbols, "fetched_at": time.time()})
+    return symbols
 @app.get("/")
 def home():
     return render_template("index.html")
@@ -556,74 +571,45 @@ def live():
 
 @app.get("/api/scan")
 def scan():
-    """Scan open Quotex OTC forex instruments and return at most one signal."""
+    """Scan selected Quotex book and return at most one signal."""
     interval = request.args.get("interval", "5min")
-    if interval not in ("1min", "5min"):
-        interval = "5min"
-    if request.args.get("market", "otc").lower() == "real":
-        return jsonify({"real_market_available": False, "signals": [], "count": 0,
-            "message": "Your connected Lite key opens the Quotex book only. Real-market prices require the separate forex book."}), 400
+    if interval not in ("1min", "5min"): interval = "5min"
+    market = request.args.get("market", "otc").lower()
+    if market not in ("otc", "real"): return jsonify({"error": "market must be otc or real"}), 400
+    venue = "quotex" if market == "otc" else "quotex_live"
+    market_label = "QUOTEX OTC" if market == "otc" else "QUOTEX REAL MARKET"
     candle_bucket = int(time.time() // interval_seconds(interval))
-    cache_key = (interval, candle_bucket)
-    if cache_key in SCAN_RESULT_CACHE:
-        return jsonify(SCAN_RESULT_CACHE[cache_key])
+    cache_key = (market, interval, candle_bucket)
+    if cache_key in SCAN_RESULT_CACHE: return jsonify(SCAN_RESULT_CACHE[cache_key])
     try:
-        available_symbols = get_open_otc_symbols()
-        active_pairs = choose_scan_pairs(interval, available_symbols)
+        symbols = get_open_otc_symbols() if market == "otc" else get_open_quotex_live_symbols()
+        slots = min(2 if interval == "5min" else 1, len(symbols))
+        start = candle_bucket % len(symbols)
+        active_pairs = [symbols[(start + i) % len(symbols)] for i in range(slots)]
     except Exception as e:
-        return jsonify({"market": "QUOTEX_LIVE_SIGNAL_ASSISTANT", "market_open": False, "otc": True,
-            "interval": interval, "scanned_pairs": [], "signals": [], "pair_status": [],
-            "errors": [{"error": str(e)}], "count": 0,
-            "message": "OTCharts Quotex OTC symbols unavailable; no signal generated.",
-            "execution": "MANUAL_QUOTEX_ONLY", "current_time_ist": india_time_string()}), 502
+        return jsonify({"market": market_label, "market_open": False, "otc": market == "otc", "interval": interval, "scanned_pairs": [], "signals": [], "pair_status": [], "errors": [{"error": str(e)}], "count": 0, "message": market_label + " symbols unavailable; no signal generated.", "execution": "MANUAL_QUOTEX_ONLY", "current_time_ist": india_time_string()}), 502
     results, pair_status, errors = [], [], []
     for symbol in active_pairs:
         try:
-            candles = fetch_market_candles(symbol, interval, force_refresh=True)
+            candles = fetch_market_candles(symbol, interval, force_refresh=True, venue=venue)
             signal, score, setup, reasons = analyze(candles)
             price = candles[-1]["close"]
             if signal in ("BUY", "SELL"):
-                result = {"signal": signal, "score": score, "symbol": symbol, "timeframe": interval,
-                    "interval": interval, "setup": setup,
-                    "reasons": reasons + [f"OTCharts latest fully CLOSED {interval} candle"],
-                    "price": price, "updated": time.time(), "signal_time_ist": india_time_string(),
-                    "entry": f"NEXT {interval.upper()} CANDLE",
-                    "expiry": "1 MINUTE" if interval == "1min" else "5 MINUTES",
-                    "execution": "MANUAL_QUOTEX_ONLY", "timezone": "UTC+05:30"}
+                result = {"signal": signal, "score": score, "symbol": symbol, "timeframe": interval, "interval": interval, "setup": setup, "reasons": reasons + ["OTCharts " + market_label + ": latest fully CLOSED " + interval + " candle"], "price": price, "updated": time.time(), "signal_time_ist": india_time_string(), "entry": "NEXT " + interval.upper() + " CANDLE", "expiry": "1 MINUTE" if interval == "1min" else "5 MINUTES", "execution": "MANUAL_QUOTEX_ONLY", "timezone": "UTC+05:30", "market": market_label}
                 results.append(result)
-                pair_status.append({"symbol": symbol, "signal": signal, "score": score,
-                    "setup": setup, "reasons": result["reasons"]})
-            else:
-                pair_status.append({"symbol": symbol, "signal": "NO TRADE", "score": 0,
-                    "setup": setup, "reasons": reasons})
+                pair_status.append({"symbol": symbol, "signal": signal, "score": score, "setup": setup, "reasons": result["reasons"]})
+            else: pair_status.append({"symbol": symbol, "signal": "NO TRADE", "score": 0, "setup": setup, "reasons": reasons})
         except Exception as e:
             errors.append({"symbol": symbol, "error": str(e)})
-            pair_status.append({"symbol": symbol, "signal": "DATA ERROR", "score": 0,
-                "setup": "Unavailable", "reasons": [str(e)]})
+            pair_status.append({"symbol": symbol, "signal": "DATA ERROR", "score": 0, "setup": "Unavailable", "reasons": [str(e)]})
     results.sort(key=lambda row: row.get("score", 0), reverse=True)
     top_result = results[:1]
-    message = (f"No qualifying setup on this newly closed {interval} candle." if not top_result and not errors
-        else "Fresh data unavailable or incomplete; no signal generated." if not top_result
-        else f"One strongest signal selected for the NEXT {interval} candle.")
-    response = {"market": "QUOTEX_LIVE_SIGNAL_ASSISTANT", "market_open": True, "otc": True,
-        "interval": interval, "scanned_pairs": active_pairs, "active_pairs_this_scan": active_pairs,
-        "signals": top_result, "all_signal_count": len(results), "pair_status": pair_status,
-        "errors": errors, "count": len(top_result), "current_time_ist": india_time_string(),
-        "timezone": "UTC+05:30", "display_limit": 1,
-        "signal_basis": f"LATEST FULLY CLOSED {interval} CANDLE",
-        "entry": f"NEXT {interval.upper()} CANDLE",
-        "expiry": "1 MINUTE" if interval == "1min" else "5 MINUTES",
-        "one_signal_per_closed_candle": True, "candle_bucket": candle_bucket,
-        "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET},
-        "message": message}
+    message = ("No qualifying setup on this newly closed " + interval + " candle." if not top_result and not errors else "Fresh data unavailable or incomplete; no signal generated." if not top_result else "One strongest signal selected for the NEXT " + interval + " candle.")
+    response = {"market": market_label, "market_open": True, "otc": market == "otc", "interval": interval, "scanned_pairs": active_pairs, "active_pairs_this_scan": active_pairs, "signals": top_result, "all_signal_count": len(results), "pair_status": pair_status, "errors": errors, "count": len(top_result), "current_time_ist": india_time_string(), "timezone": "UTC+05:30", "display_limit": 1, "signal_basis": "LATEST FULLY CLOSED " + interval + " CANDLE", "entry": "NEXT " + interval.upper() + " CANDLE", "expiry": "1 MINUTE" if interval == "1min" else "5 MINUTES", "one_signal_per_closed_candle": True, "candle_bucket": candle_bucket, "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET}, "message": message}
     SCAN_RESULT_CACHE[cache_key] = response
     if len(SCAN_RESULT_CACHE) > 100:
-        for old_key in sorted(SCAN_RESULT_CACHE, key=lambda k: k[1])[:-50]:
-            SCAN_RESULT_CACHE.pop(old_key, None)
+        for old_key in sorted(SCAN_RESULT_CACHE, key=lambda k: k[-1])[:-50]: SCAN_RESULT_CACHE.pop(old_key, None)
     return jsonify(response)
-
-
-
 @app.post("/api/tradingview")
 def tradingview():
     if request.headers.get("X-Bot-Token") != TV_TOKEN:
