@@ -43,6 +43,7 @@ padding:15px;
 margin-top:12px
 }
 
+.market-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 10px}.market-btn{background:#0a1120;border:1px solid #33435f;color:#b9c7df}.market-btn.active{background:#f28a1a;color:#111;border:1px solid #f28a1f}
 .controls{
 display:grid;
 grid-template-columns:1fr 1fr;
@@ -153,7 +154,7 @@ margin-top:8px
 
 <div class="sub">
 <span class="pulse"></span>
-QUOTEX OTC • OTCharts candles • Signal-only
+OTC + REAL MARKET • OTCharts candles • Signal-only
 </div>
 
 </div>
@@ -161,6 +162,7 @@ QUOTEX OTC • OTCharts candles • Signal-only
 
 <div class="card">
 
+<div class="market-tabs"><button id="otcBtn" class="market-btn active" onclick="setMarket(this.dataset.market)" data-market="otc">OTC MARKET</button><button id="realBtn" class="market-btn" onclick="setMarket(this.dataset.market)" data-market="real">REAL MARKET</button></div>
 <div class="controls">
 
 <input
