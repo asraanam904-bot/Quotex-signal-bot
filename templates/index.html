@@ -249,6 +249,8 @@ Quotex use only. No automatic trade execution.
 <script>
 
 let timer;
+let selectedMarket = 'otc';
+function setMarket(market){selectedMarket=market;document.getElementById('otcBtn').classList.toggle('active',market==='otc');document.getElementById('realBtn').classList.toggle('active',market==='real');run();}
 
 
 /* TIMEFRAME */
