@@ -804,5 +804,55 @@ def otcharts_candles():
 
     except requests.RequestException:
         return jsonify({"ok": False, "error": "Connection failed"}), 502
+@app.get("/api/otcharts/quotex-live-symbols")
+def otcharts_quotex_live_symbols():
+    """Diagnostic only: inspect the separate Quotex live book without changing OTC signals."""
+    key = os.getenv("OTCHARTS_API_KEY", "").strip()
+    if not key:
+        return jsonify({"ok": False, "error": "OTCHARTS_API_KEY missing"}), 500
+    try:
+        r = requests.get(
+            "https://otcharts.com/v1/symbols",
+            params={"venue": "quotex_live"},
+            headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
+            timeout=15
+        )
+        try:
+            data = r.json()
+        except ValueError:
+            data = {"error": "Non-JSON response", "body": r.text[:500]}
+        return jsonify({"ok": r.ok, "status": r.status_code, "venue": "quotex_live", "data": data}), r.status_code
+    except requests.RequestException as e:
+        return jsonify({"ok": False, "error": type(e).__name__, "details": str(e)}), 502
+
+
+@app.get("/api/otcharts/quotex-live-candles")
+def otcharts_quotex_live_candles():
+    """Diagnostic only: fetch candles from Quotex live book; does not generate signals."""
+    key = os.getenv("OTCHARTS_API_KEY", "").strip()
+    if not key:
+        return jsonify({"ok": False, "error": "OTCHARTS_API_KEY missing"}), 500
+    symbol = request.args.get("symbol", "").strip()
+    tf = request.args.get("tf", "60")
+    if not symbol:
+        return jsonify({"ok": False, "error": "Provide symbol exactly as returned by the live symbols endpoint"}), 400
+    if tf not in ("60", "300"):
+        return jsonify({"ok": False, "error": "Use tf=60 or tf=300"}), 400
+    try:
+        r = requests.get(
+            "https://otcharts.com/v1/candles",
+            params={"venue": "quotex_live", "symbol": symbol, "tf": tf, "limit": 100},
+            headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
+            timeout=15
+        )
+        try:
+            data = r.json()
+        except ValueError:
+            data = {"error": "Non-JSON response", "body": r.text[:500]}
+        return jsonify({"ok": r.ok, "status": r.status_code, "venue": "quotex_live", "symbol": symbol, "data": data}), r.status_code
+    except requests.RequestException as e:
+        return jsonify({"ok": False, "error": type(e).__name__, "details": str(e)}), 502
+
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
