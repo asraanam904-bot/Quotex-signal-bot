@@ -755,6 +755,7 @@ def scan():
 def parse_historical_candles(rows, interval):
     """Keep timestamps for historical replay; unlike live candles, history need not be fresh."""
     sec = interval_seconds(interval)
+    now_ts = int(datetime.now(timezone.utc).timestamp())
     parsed = []
     for item in rows if isinstance(rows, list) else []:
         try:
@@ -771,6 +772,9 @@ def parse_historical_candles(rows, interval):
                 if dt.tzinfo is None:
                     dt = dt.replace(tzinfo=timezone.utc)
                 stamp = int(dt.timestamp())
+            # Never include the currently forming candle in a historical replay.
+            if stamp + sec > now_ts:
+                continue
             parsed.append({"time": stamp, "open": f(item["open"]), "high": f(item["high"]),
                            "low": f(item["low"]), "close": f(item["close"])})
         except (KeyError, TypeError, ValueError, OverflowError):
@@ -824,6 +828,9 @@ def run_otc_backtest(candles_5m, candles_1m):
         if signal not in ("BUY", "SELL"):
             continue
         entry_bar = candles_1m[i+1]
+        # Skip a missing-minute gap; it is not a valid one-minute expiry candle.
+        if entry_bar["time"] != candles_1m[i]["time"] + 60:
+            continue
         entry = entry_bar["open"]
         exit_price = entry_bar["close"]
         if exit_price == entry:
