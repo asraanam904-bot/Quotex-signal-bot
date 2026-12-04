@@ -368,6 +368,127 @@ def analyze(c):
     return new_signal, new_score, new_setup, new_reasons
 
 
+def analyze_otc_strategy(candles_5m, candles_1m):
+    """OTC-only multi-timeframe price-action strategy derived from the two supplied videos.
+    Five-minute candles define trend and zones; closed one-minute candles time entries.
+    A single hammer/pin bar or an unconfirmed breakout never triggers a signal.
+    """
+    if len(candles_5m) < 40 or len(candles_1m) < 40:
+        return "NO TRADE", 0, "Insufficient multi-timeframe data", ["Need at least 40 fresh closed candles on both 5m and 1m"]
+
+    def cols(rows, key):
+        return [f(row[key]) for row in rows]
+
+    o5, h5, l5, cl5 = (cols(candles_5m, k) for k in ("open", "high", "low", "close"))
+    o1, h1, l1, cl1 = (cols(candles_1m, k) for k in ("open", "high", "low", "close"))
+
+    ema9 = sma(cl5, 9)
+    ema21 = sma(cl5, 21)
+    avg5 = statistics.mean([h5[i] - l5[i] for i in range(-14, 0)])
+    avg1 = statistics.mean([h1[i] - l1[i] for i in range(-14, 0)])
+    if not avg5 or not avg1 or ema9 is None or ema21 is None:
+        return "NO TRADE", 0, "Invalid candle ranges", ["Waiting for clean OHLC data"]
+
+    # Three main 5m reference levels: recent support, resistance and midpoint.
+    window_high = max(h5[-21:-1])
+    window_low = min(l5[-21:-1])
+    midpoint = (window_high + window_low) / 2.0
+    tolerance = max(avg5 * 0.22, 1e-12)
+
+    older_high, newer_high = max(h5[-11:-6]), max(h5[-6:-1])
+    older_low, newer_low = min(l5[-11:-6]), min(l5[-6:-1])
+    structure_up = newer_high > older_high and newer_low > older_low
+    structure_down = newer_high < older_high and newer_low < older_low
+    ema_gap = ema9 - ema21
+    bullish = ema_gap > avg5 * 0.04 and structure_up
+    bearish = ema_gap < -avg5 * 0.04 and structure_down
+
+    # Skip weak/sideways 5m context instead of guessing inside a confusion zone.
+    if not bullish and not bearish:
+        return "NO TRADE", 0, "5m trend / consolidation filter", [
+            "5m trend and swing structure are not aligned",
+            "Wait outside the unclear consolidation zone",
+            f"5m levels — support {window_low:.6g}, midpoint {midpoint:.6g}, resistance {window_high:.6g}"
+        ]
+
+    # One-minute volatility/gap guard. A sudden abnormal candle is not an entry.
+    last_range = h1[-1] - l1[-1]
+    gap_size = abs(o1[-1] - cl1[-2])
+    if last_range > avg1 * 2.5 or gap_size > avg1 * 1.5:
+        return "NO TRADE", 0, "Abnormal volatility / gap filter", [
+            "Latest 1m candle or opening gap is unusually large versus recent candles",
+            "Stand aside until candle ranges normalize"
+        ]
+
+    # Last fully closed 1m candle must confirm a sweep/reclaim, retest, or accepted break.
+    last_o, last_h, last_l, last_c = o1[-1], h1[-1], l1[-1], cl1[-1]
+    prev_o, prev_h, prev_l, prev_c = o1[-2], h1[-2], l1[-2], cl1[-2]
+    micro_support = min(l1[-11:-1])
+    micro_resistance = max(h1[-11:-1])
+    bullish_body = last_c > last_o
+    bearish_body = last_c < last_o
+
+    sweep_support = last_l < max(window_low, micro_support) and last_c > max(window_low, micro_support) and bullish_body
+    sweep_resistance = last_h > min(window_high, micro_resistance) and last_c < min(window_high, micro_resistance) and bearish_body
+
+    # Breakout + retest requires the previous closed candle to break the 5m level
+    # and the latest closed candle to retest and hold it.
+    retest_buy = prev_c > window_high and prev_c > prev_o and last_l <= window_high + tolerance and last_c > window_high and bullish_body
+    retest_sell = prev_c < window_low and prev_c < prev_o and last_h >= window_low - tolerance and last_c < window_low and bearish_body
+
+    # Confirmed level failure: close through a level, not merely a wick touching it.
+    breakdown_sell = prev_c >= window_low and last_c < window_low and bearish_body
+    breakout_buy = prev_c <= window_high and last_c > window_high and bullish_body
+
+    candidates = []
+    if bullish and sweep_support:
+        candidates.append(("BUY", 84, "5m bullish trend + 1m liquidity sweep/reclaim", [
+            "5m EMA and swing structure are bullish",
+            "1m wick swept support and the closed candle reclaimed the zone",
+            f"5m support/resistance: {window_low:.6g} / {window_high:.6g}"
+        ]))
+    if bearish and sweep_resistance:
+        candidates.append(("SELL", 84, "5m bearish trend + 1m liquidity sweep/rejection", [
+            "5m EMA and swing structure are bearish",
+            "1m wick swept resistance and the closed candle returned below the zone",
+            f"5m support/resistance: {window_low:.6g} / {window_high:.6g}"
+        ]))
+    if bullish and retest_buy:
+        candidates.append(("BUY", 82, "5m bullish breakout + 1m retest", [
+            "5m trend is bullish",
+            "1m retested and held the broken 5m resistance"
+        ]))
+    if bearish and retest_sell:
+        candidates.append(("SELL", 82, "5m bearish breakdown + 1m retest", [
+            "5m trend is bearish",
+            "1m retested and held below the broken 5m support"
+        ]))
+    if bullish and breakout_buy:
+        candidates.append(("BUY", 76, "5m trend + 1m confirmed level break", [
+            "5m trend is bullish",
+            "1m candle closed above resistance; wait for retest in future scans for stronger confirmation"
+        ]))
+    if bearish and breakdown_sell:
+        candidates.append(("SELL", 76, "5m trend + 1m confirmed support break", [
+            "5m trend is bearish",
+            "1m candle closed below support; wait for retest in future scans for stronger confirmation"
+        ]))
+
+    directions = {item[0] for item in candidates}
+    if len(directions) > 1:
+        return "NO TRADE", 0, "Conflicting OTC confirmations", ["5m/1m setups disagree", "No entry until direction becomes clear"]
+    if candidates:
+        best = max(candidates, key=lambda item: item[1])
+        return best[0], best[1], best[2], best[3] + ["Analysis: 5m context + latest fully closed 1m candle"]
+
+    context = "5m bullish trend" if bullish else "5m bearish trend"
+    candle_note = "1m hammer/inverted-hammer shape is not enough by itself" if (
+        (last_c > last_o and min(last_o, last_c) - last_l > abs(last_c-last_o) * 1.5) or
+        (last_c < last_o and last_h - max(last_o, last_c) > abs(last_c-last_o) * 1.5)
+    ) else "No confirmed 1m sweep, retest, or level break"
+    return "NO TRADE", 0, "Waiting for 1m confirmation", [context, candle_note, "No signal from a candle pattern alone"]
+
+
 FX_TZ = ZoneInfo("America/New_York")
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -576,6 +697,10 @@ def scan():
     if interval not in ("1min", "5min"): interval = "5min"
     market = request.args.get("market", "otc").lower()
     if market not in ("otc", "real"): return jsonify({"error": "market must be otc or real"}), 400
+    # OTC engine always scans each 1m close while using 5m candles as context.
+    # The requested interval remains relevant only to the unchanged real-market engine.
+    if market == "otc":
+        interval = "1min"
     venue = "quotex" if market == "otc" else "quotex_live"
     market_label = "QUOTEX OTC" if market == "otc" else "QUOTEX REAL MARKET"
     candle_bucket = int(time.time() // interval_seconds(interval))
@@ -591,21 +716,37 @@ def scan():
     results, pair_status, errors = [], [], []
     for symbol in active_pairs:
         try:
-            candles = fetch_market_candles(symbol, interval, force_refresh=True, venue=venue)
-            signal, score, setup, reasons = analyze(candles)
-            price = candles[-1]["close"]
+            if market == "otc":
+                # OTC alone uses the video-derived 5m context + 1m entry engine.
+                candles_5m = fetch_market_candles(symbol, "5min", force_refresh=True, venue="quotex")
+                candles_1m = fetch_market_candles(symbol, "1min", force_refresh=True, venue="quotex")
+                signal, score, setup, reasons = analyze_otc_strategy(candles_5m, candles_1m)
+                price = candles_1m[-1]["close"]
+                signal_interval = "1min"
+                entry_text = "NEXT 1-MINUTE CANDLE"
+                expiry_text = "1 MINUTE"
+                reasons += ["OTC-only strategy; 5m analysis + 1m entry timing"]
+            else:
+                # Preserve the existing real-market analyzer unchanged.
+                candles = fetch_market_candles(symbol, interval, force_refresh=True, venue=venue)
+                signal, score, setup, reasons = analyze(candles)
+                price = candles[-1]["close"]
+                signal_interval = interval
+                entry_text = "NEXT " + interval.upper() + " CANDLE"
+                expiry_text = "1 MINUTE" if interval == "1min" else "5 MINUTES"
             if signal in ("BUY", "SELL"):
-                result = {"signal": signal, "score": score, "symbol": symbol, "timeframe": interval, "interval": interval, "setup": setup, "reasons": reasons + ["OTCharts " + market_label + ": latest fully CLOSED " + interval + " candle"], "price": price, "updated": time.time(), "signal_time_ist": india_time_string(), "entry": "NEXT " + interval.upper() + " CANDLE", "expiry": "1 MINUTE" if interval == "1min" else "5 MINUTES", "execution": "MANUAL_QUOTEX_ONLY", "timezone": "UTC+05:30", "market": market_label}
+                result = {"signal": signal, "score": score, "symbol": symbol, "timeframe": signal_interval, "interval": signal_interval, "setup": setup, "reasons": reasons + ["OTCharts " + market_label + ": latest fully CLOSED candles"], "price": price, "updated": time.time(), "signal_time_ist": india_time_string(), "entry": entry_text, "expiry": expiry_text, "execution": "MANUAL_QUOTEX_ONLY", "timezone": "UTC+05:30", "market": market_label, "analysis_timeframe": "5min" if market == "otc" else interval}
                 results.append(result)
                 pair_status.append({"symbol": symbol, "signal": signal, "score": score, "setup": setup, "reasons": result["reasons"]})
-            else: pair_status.append({"symbol": symbol, "signal": "NO TRADE", "score": 0, "setup": setup, "reasons": reasons})
+            else:
+                pair_status.append({"symbol": symbol, "signal": "NO TRADE", "score": 0, "setup": setup, "reasons": reasons})
         except Exception as e:
             errors.append({"symbol": symbol, "error": str(e)})
             pair_status.append({"symbol": symbol, "signal": "DATA ERROR", "score": 0, "setup": "Unavailable", "reasons": [str(e)]})
     results.sort(key=lambda row: row.get("score", 0), reverse=True)
     top_result = results[:1]
     message = ("No qualifying setup on this newly closed " + interval + " candle." if not top_result and not errors else "Fresh data unavailable or incomplete; no signal generated." if not top_result else "One strongest signal selected for the NEXT " + interval + " candle.")
-    response = {"market": market_label, "market_open": True, "otc": market == "otc", "interval": interval, "scanned_pairs": active_pairs, "active_pairs_this_scan": active_pairs, "signals": top_result, "all_signal_count": len(results), "pair_status": pair_status, "errors": errors, "count": len(top_result), "current_time_ist": india_time_string(), "timezone": "UTC+05:30", "display_limit": 1, "signal_basis": "LATEST FULLY CLOSED " + interval + " CANDLE", "entry": "NEXT " + interval.upper() + " CANDLE", "expiry": "1 MINUTE" if interval == "1min" else "5 MINUTES", "one_signal_per_closed_candle": True, "candle_bucket": candle_bucket, "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET}, "message": message}
+    response = {"market": market_label, "market_open": True, "otc": market == "otc", "interval": interval, "scanned_pairs": active_pairs, "active_pairs_this_scan": active_pairs, "signals": top_result, "all_signal_count": len(results), "pair_status": pair_status, "errors": errors, "count": len(top_result), "current_time_ist": india_time_string(), "timezone": "UTC+05:30", "display_limit": 1, "signal_basis": "LATEST FULLY CLOSED " + interval + " CANDLE", "entry": "NEXT 1-MINUTE CANDLE" if market == "otc" else "NEXT " + interval.upper() + " CANDLE", "expiry": "1 MINUTE" if market == "otc" or interval == "1min" else "5 MINUTES", "analysis_timeframe": "5min" if market == "otc" else interval, "one_signal_per_closed_candle": True, "candle_bucket": candle_bucket, "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET}, "message": message}
     SCAN_RESULT_CACHE[cache_key] = response
     if len(SCAN_RESULT_CACHE) > 100:
         for old_key in sorted(SCAN_RESULT_CACHE, key=lambda k: k[-1])[:-50]: SCAN_RESULT_CACHE.pop(old_key, None)
