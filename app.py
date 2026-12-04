@@ -751,6 +751,143 @@ def scan():
     if len(SCAN_RESULT_CACHE) > 100:
         for old_key in sorted(SCAN_RESULT_CACHE, key=lambda k: k[-1])[:-50]: SCAN_RESULT_CACHE.pop(old_key, None)
     return jsonify(response)
+
+def parse_historical_candles(rows, interval):
+    """Keep timestamps for historical replay; unlike live candles, history need not be fresh."""
+    sec = interval_seconds(interval)
+    parsed = []
+    for item in rows if isinstance(rows, list) else []:
+        try:
+            raw = item.get("time", item.get("datetime"))
+            if raw is None:
+                continue
+            if isinstance(raw, (int, float)) or str(raw).strip().isdigit():
+                stamp = float(raw)
+                if stamp > 10_000_000_000:
+                    stamp /= 1000.0
+                stamp = int(stamp)
+            else:
+                dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                stamp = int(dt.timestamp())
+            parsed.append({"time": stamp, "open": f(item["open"]), "high": f(item["high"]),
+                           "low": f(item["low"]), "close": f(item["close"])})
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    parsed.sort(key=lambda x: x["time"])
+    # De-duplicate timestamps and reject malformed OHLC bars.
+    unique = {}
+    for row in parsed:
+        if row["high"] >= max(row["open"], row["close"], row["low"]) and row["low"] <= min(row["open"], row["close"], row["high"]):
+            unique[row["time"]] = row
+    return [unique[t] for t in sorted(unique)]
+
+
+def fetch_otc_history(symbol, interval, limit=5000):
+    """One historical request per timeframe; never poll history on a timer."""
+    global DAILY_CALLS
+    if not OTC_KEY:
+        raise RuntimeError("OTCHARTS_API_KEY is missing from Render Environment")
+    if not _refresh_allowed():
+        raise RuntimeError(_credit_safe_error())
+    response = requests.get(
+        "https://otcharts.com/v1/candles",
+        params={"venue": "quotex", "symbol": normalize_otc_symbol(symbol),
+                "tf": str(interval_seconds(interval)), "limit": min(max(int(limit), 100), 5000)},
+        headers={"Authorization": f"Bearer {OTC_KEY}", "Accept": "application/json"},
+        timeout=30
+    )
+    DAILY_CALLS += 1
+    response.raise_for_status()
+    payload = response.json()
+    body = payload.get("data", payload) if isinstance(payload, dict) else {}
+    rows = body.get("candles", []) if isinstance(body, dict) else []
+    if not isinstance(rows, list):
+        raise RuntimeError("OTCharts returned an unexpected historical-candles response")
+    candles = parse_historical_candles(rows, interval)
+    if len(candles) < 80:
+        raise RuntimeError(f"Only {len(candles)} historical {interval} candles received; at least 80 are needed")
+    return candles, (body.get("gaps") or {}) if isinstance(body, dict) else {}
+
+
+def run_otc_backtest(candles_5m, candles_1m):
+    """Walk-forward replay: each decision sees only candles closed at that moment."""
+    trades = []
+    wins = losses = ties = 0
+    for i in range(40, len(candles_1m) - 1):
+        decision_close_time = candles_1m[i]["time"] + 60
+        closed_5m = [bar for bar in candles_5m if bar["time"] + 300 <= decision_close_time]
+        if len(closed_5m) < 40:
+            continue
+        signal, score, setup, reasons = analyze_otc_strategy(closed_5m[-100:], candles_1m[max(0, i-99):i+1])
+        if signal not in ("BUY", "SELL"):
+            continue
+        entry_bar = candles_1m[i+1]
+        entry = entry_bar["open"]
+        exit_price = entry_bar["close"]
+        if exit_price == entry:
+            outcome = "TIE"
+            ties += 1
+        elif (signal == "BUY" and exit_price > entry) or (signal == "SELL" and exit_price < entry):
+            outcome = "WIN"
+            wins += 1
+        else:
+            outcome = "LOSS"
+            losses += 1
+        trades.append({
+            "signal_time": datetime.fromtimestamp(candles_1m[i]["time"], timezone.utc).isoformat(),
+            "symbol": "OTC",
+            "signal": signal, "score": score, "setup": setup,
+            "entry": entry, "exit": exit_price, "outcome": outcome
+        })
+    decisive = wins + losses
+    return {
+        "total_signals": len(trades), "wins": wins, "losses": losses, "ties": ties,
+        "win_rate": round((wins / decisive) * 100, 2) if decisive else 0,
+        "max_consecutive_losses": max_consecutive_losses(trades),
+        "trades": trades[-200:]
+    }
+
+
+def max_consecutive_losses(trades):
+    longest = current = 0
+    for trade in trades:
+        if trade["outcome"] == "LOSS":
+            current += 1
+            longest = max(longest, current)
+        else:
+            current = 0
+    return longest
+
+
+@app.get("/api/backtest/otc")
+def otc_backtest():
+    symbol = request.args.get("symbol", "XAUUSD_otc")
+    try:
+        symbol = normalize_otc_symbol(symbol)
+        limit = min(max(int(request.args.get("limit", "5000")), 100), 5000)
+        candles_1m, gaps_1m = fetch_otc_history(symbol, "1min", limit)
+        candles_5m, gaps_5m = fetch_otc_history(symbol, "5min", limit)
+        result = run_otc_backtest(candles_5m, candles_1m)
+        result.update({
+            "ok": True, "market": "QUOTEX OTC", "symbol": symbol,
+            "strategy": "5m trend/structure + 1m closed-candle confirmation",
+            "expiry": "1 minute (next 1m candle open to close)",
+            "candles": {"1min": len(candles_1m), "5min": len(candles_5m)},
+            "history_start_utc": datetime.fromtimestamp(candles_1m[0]["time"], timezone.utc).isoformat(),
+            "history_end_utc": datetime.fromtimestamp(candles_1m[-1]["time"], timezone.utc).isoformat(),
+            "provider_gaps": {"1min": gaps_1m, "5min": gaps_5m},
+            "api_requests_used": 2,
+            "note": "Historical replay only. Results exclude payout/fees and do not guarantee future performance."
+        })
+        for trade in result["trades"]:
+            trade["symbol"] = symbol
+        return jsonify(result)
+    except (ValueError, RuntimeError, requests.RequestException) as e:
+        return jsonify({"ok": False, "error": str(e)}), 502
+
+
 @app.post("/api/tradingview")
 def tradingview():
     if request.headers.get("X-Bot-Token") != TV_TOKEN:
