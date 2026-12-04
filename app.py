@@ -708,7 +708,7 @@ def scan():
     if cache_key in SCAN_RESULT_CACHE: return jsonify(SCAN_RESULT_CACHE[cache_key])
     try:
         symbols = get_open_otc_symbols() if market == "otc" else get_open_quotex_live_symbols()
-        slots = min(2 if interval == "5min" else 1, len(symbols))
+        slots = min(2, len(symbols)) if market == "otc" else min(2 if interval == "5min" else 1, len(symbols))
         start = candle_bucket % len(symbols)
         active_pairs = [symbols[(start + i) % len(symbols)] for i in range(slots)]
     except Exception as e:
