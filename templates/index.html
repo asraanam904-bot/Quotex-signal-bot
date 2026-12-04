@@ -238,8 +238,7 @@ Expiry: —
 
 ⚠️ This is a decision-aid signal engine, not a guarantee.
 No strategy can honestly guarantee a win rate.
-Signals use OTCharts Quotex OTC candles and are for manual
-Quotex use only. No automatic trade execution.
+OTC signals use 5-minute trend/levels + 1-minute entry confirmation. Real-market analysis remains on its existing separate logic. Signals are manual decision aids only; no automatic trade execution.
 
 </div>
 
@@ -466,19 +465,9 @@ s.symbol
 /* ENTRY + EXPIRY */
 
 document.getElementById("entry").innerHTML =
-"👉 Entry: <b>NEXT "
-+
-label(interval)
-+
-" CANDLE</b>"
-+
-"<br>"
-+
-"⏰ Expiry: <b>"
-+
-expiry(interval)
-+
-"</b>";
+selectedMarket === "otc"
+? "📊 Analysis: <b>5-MINUTE</b><br>👉 Entry: <b>NEXT 1-MINUTE CANDLE</b><br>⏰ Expiry: <b>1 MINUTE</b>"
+: "👉 Entry: <b>NEXT " + label(interval) + " CANDLE</b><br>⏰ Expiry: <b>" + expiry(interval) + "</b>";
 
 }
 
