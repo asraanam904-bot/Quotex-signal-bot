@@ -234,6 +234,15 @@ Expiry: —
 </div>
 
 
+
+<div class="card">
+  <div style="font-weight:800;margin-bottom:8px">🧪 OTC Historical Backtest</div>
+  <div class="sub">Replays the same 5m context + 1m entry logic on available historical candles.</div>
+  <input id="btSymbol" value="XAUUSD_otc" aria-label="OTC symbol" style="margin-top:10px">
+  <button onclick="runBacktest()" style="margin-top:10px;background:#b45309">RUN HISTORICAL BACKTEST</button>
+  <div id="btResult" class="warn" style="margin-top:12px">Backtest not run yet.</div>
+</div>
+
 <div class="card warn">
 
 ⚠️ This is a decision-aid signal engine, not a guarantee.
@@ -512,6 +521,25 @@ document.getElementById("score").textContent =
 
 }
 
+
+
+async function runBacktest(){
+  const symbol=document.getElementById("btSymbol").value.trim();
+  const out=document.getElementById("btResult");
+  out.textContent="Downloading historical candles and replaying strategy…";
+  try{
+    const r=await fetch("/api/backtest/otc?symbol="+encodeURIComponent(symbol)+"&limit=5000",{cache:"no-store"});
+    const d=await r.json();
+    if(!r.ok||!d.ok){out.textContent="Backtest error: "+(d.error||"Request failed");return;}
+    out.innerHTML="<b>"+d.symbol+"</b><br>Signals: "+d.total_signals+
+      " • Wins: "+d.wins+" • Losses: "+d.losses+" • Ties: "+d.ties+
+      "<br>Win rate (excluding ties): "+d.win_rate+"%"+
+      "<br>Max consecutive losses: "+d.max_consecutive_losses+
+      "<br>History: "+d.candles["1min"]+" × 1m bars; "+d.candles["5min"]+" × 5m bars"+
+      "<br><small>"+d.history_start_utc+" → "+d.history_end_utc+
+      "<br>"+d.note+"</small>";
+  }catch(e){out.textContent="Connection error while running backtest.";}
+}
 
 /* TIMEFRAME CHANGE */
 
