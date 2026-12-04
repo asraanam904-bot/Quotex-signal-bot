@@ -697,6 +697,10 @@ def scan():
     if interval not in ("1min", "5min"): interval = "5min"
     market = request.args.get("market", "otc").lower()
     if market not in ("otc", "real"): return jsonify({"error": "market must be otc or real"}), 400
+    # OTC engine always scans each 1m close while using 5m candles as context.
+    # The requested interval remains relevant only to the unchanged real-market engine.
+    if market == "otc":
+        interval = "1min"
     venue = "quotex" if market == "otc" else "quotex_live"
     market_label = "QUOTEX OTC" if market == "otc" else "QUOTEX REAL MARKET"
     candle_bucket = int(time.time() // interval_seconds(interval))
