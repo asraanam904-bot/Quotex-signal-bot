@@ -1140,14 +1140,45 @@ OTC_RESEARCH_CACHE = {"created_at": 0, "result": None}
 OTC_RESEARCH_CACHE_TTL = 6 * 60 * 60
 
 
+def _research_parse_payout(value):
+    """Return a numeric percentage only when the provider value is unambiguous."""
+    if value is None:
+        return None
+    try:
+        if isinstance(value, str):
+            cleaned = value.strip().replace("%", "").replace(",", ".")
+            if not cleaned:
+                return None
+            number = float(cleaned)
+        else:
+            number = float(value)
+        return number if 0 < number <= 100 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _research_find_gaps(candles, interval_seconds_value):
+    """Detect timestamp gaps independently of provider-supplied gap metadata."""
+    gaps = []
+    for previous, current in zip(candles, candles[1:]):
+        delta = int(current["time"]) - int(previous["time"])
+        if delta != interval_seconds_value:
+            gaps.append({
+                "after_utc": datetime.fromtimestamp(previous["time"], timezone.utc).isoformat(),
+                "before_utc": datetime.fromtimestamp(current["time"], timezone.utc).isoformat(),
+                "missing_bars_estimate": max(0, delta // interval_seconds_value - 1)
+            })
+    return gaps
+
+
 def _research_trade_metrics(trades, payout_percent=None):
     wins = sum(1 for t in trades if t["outcome"] == "WIN")
     losses = sum(1 for t in trades if t["outcome"] == "LOSS")
     ties = sum(1 for t in trades if t["outcome"] == "TIE")
     decisive = wins + losses
     win_rate = round(wins * 100.0 / decisive, 2) if decisive else None
-    payout = float(payout_percent) if payout_percent is not None else None
-    breakeven = round(100.0 / (1.0 + payout / 100.0), 2) if payout and payout > 0 else None
+    payout = _research_parse_payout(payout_percent)
+    breakeven = round(100.0 / (1.0 + payout / 100.0), 2) if payout is not None else None
     expected_value = round((wins * payout / 100.0 - losses) / len(trades), 4) if payout is not None and trades else None
     return {
         "trades": len(trades), "wins": wins, "losses": losses, "ties": ties,
@@ -1295,9 +1326,16 @@ def otc_research_backtest():
             try:
                 c1, g1 = fetch_otc_history(symbol, "1min", 5000)
                 c5, g5 = fetch_otc_history(symbol, "5min", 5000)
-                if int((g1 or {}).get("missingBars") or 0) > 0 or int((g5 or {}).get("missingBars") or 0) > 0:
-                    excluded.append({"symbol": symbol, "reason": "Provider reports missing historical bars",
-                        "gaps_1m": g1, "gaps_5m": g5, "candles_1m": len(c1), "candles_5m": len(c5)})
+                actual_gaps_1m = _research_find_gaps(c1, 60)
+                actual_gaps_5m = _research_find_gaps(c5, 300)
+                provider_missing_1m = int((g1 or {}).get("missingBars") or 0)
+                provider_missing_5m = int((g5 or {}).get("missingBars") or 0)
+                if provider_missing_1m > 0 or provider_missing_5m > 0 or actual_gaps_1m or actual_gaps_5m:
+                    excluded.append({"symbol": symbol, "reason": "Historical candle gaps detected; excluded to avoid biased replay",
+                        "provider_gaps_1m": g1, "provider_gaps_5m": g5,
+                        "timestamp_gap_count_1m": len(actual_gaps_1m), "timestamp_gap_count_5m": len(actual_gaps_5m),
+                        "sample_timestamp_gaps_1m": actual_gaps_1m[:5], "sample_timestamp_gaps_5m": actual_gaps_5m[:5],
+                        "candles_1m": len(c1), "candles_5m": len(c5)})
                     continue
                 pair_result = _research_replay_pair(c5, c1, symbol, item.get("payout"))
                 if pair_result.get("error"):
@@ -1305,7 +1343,7 @@ def otc_research_backtest():
                         "candles_1m": pair_result.get("candles_1m"), "candles_5m": pair_result.get("candles_5m")})
                     continue
                 included.append({"symbol": symbol, "provider_reports_open": item["open"],
-                    "provider_payout_percent": item.get("payout"), **pair_result})
+                    "provider_payout_percent": _research_parse_payout(item.get("payout")), **pair_result})
             except Exception as exc:
                 excluded.append({"symbol": symbol, "reason": type(exc).__name__ + ": " + str(exc)[:240]})
 
