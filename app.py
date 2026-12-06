@@ -1288,6 +1288,10 @@ def otc_research_backtest():
         # Keep this expensive route disabled on public deployments unless explicitly enabled.
         if os.getenv("OTC_RESEARCH_ENABLED", "").strip().lower() != "true":
             return jsonify({"ok": False, "error": "Research endpoint is disabled"}), 404
+        research_token = os.getenv("OTC_RESEARCH_TOKEN", "").strip()
+        supplied_token = request.headers.get("X-Research-Token", "").strip()
+        if not research_token or not supplied_token or not secrets.compare_digest(supplied_token, research_token):
+            return jsonify({"ok": False, "error": "Unauthorized"}), 401
         if OTC_RESEARCH_CACHE["result"] and time.time() - OTC_RESEARCH_CACHE["created_at"] < OTC_RESEARCH_CACHE_TTL:
             return jsonify(OTC_RESEARCH_CACHE["result"])
         if not OTC_KEY:
