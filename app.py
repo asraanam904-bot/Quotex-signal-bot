@@ -1132,8 +1132,6 @@ def otcharts_quotex_live_candles():
         return jsonify({"ok": False, "error": type(e).__name__, "details": str(e)}), 502
 
 
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000)
 
 # ---------------- OTC RESEARCH BACKTEST (isolated from live signal engine) ----------------
 OTC_RESEARCH_CACHE = {"created_at": 0, "result": None}
@@ -1387,3 +1385,7 @@ def otc_research_backtest():
         return jsonify(result)
     except (ValueError, RuntimeError, requests.RequestException) as exc:
         return jsonify({"ok": False, "error": str(exc)}), 502
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000)
