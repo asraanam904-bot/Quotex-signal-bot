@@ -559,34 +559,37 @@ async function runOtcResearch(){
   const button=document.getElementById("researchRunBtn");
   if(!token){out.textContent="Enter your OTC_RESEARCH_TOKEN first.";return;}
   button.disabled=true;
-  button.textContent="RUNNING RESEARCH…";
-  out.textContent="Fetching supported OTC pairs and historical candles. This may take a while…";
+  button.textContent="STARTING…";
+  out.textContent="Starting background research…";
   jsonOut.textContent="";
   try{
-    const r=await fetch("/api/research/otc",{method:"GET",cache:"no-store",headers:{"X-Research-Token":token}});
-    const d=await r.json();
-    if(!r.ok||!d.ok){
-      out.textContent="Research error ("+r.status+"): "+(d.error||"Request failed");
-      jsonOut.textContent=JSON.stringify(d,null,2);
-      return;
+    let r=await fetch("/api/research/otc",{method:"POST",cache:"no-store",headers:{"X-Research-Token":token}});
+    let d=await r.json();
+    if(!r.ok||!d.ok){out.textContent="Research error ("+r.status+"): "+(d.error||"Request failed");jsonOut.textContent=JSON.stringify(d,null,2);return;}
+    let jobId=d.job_id||null;
+    if(d.status==="completed"&&d.result){d=d.result;}
+    else {
+      out.textContent="Research running in background. Keep this page open; checking progress…";
+      while(jobId){
+        await new Promise(resolve=>setTimeout(resolve,3000));
+        r=await fetch("/api/research/otc?job_id="+encodeURIComponent(jobId),{cache:"no-store",headers:{"X-Research-Token":token}});
+        d=await r.json();
+        if(!r.ok||!d.ok){out.textContent="Research status error ("+r.status+"): "+(d.error||"Request failed");jsonOut.textContent=JSON.stringify(d,null,2);return;}
+        if(d.status==="running"){out.textContent="Research running… checking again in 3 seconds.";continue;}
+        if(d.status==="failed"){out.textContent="Research failed: "+((d.result&&d.result.error)||"Unknown error");jsonOut.textContent=JSON.stringify(d,null,2);return;}
+        d=d.result||{};
+        break;
+      }
     }
     const a=d.aggregate||{};
     function metric(m){return m ? m.trades+" trades • "+m.wins+"W / "+m.losses+"L / "+m.ties+"T • "+(m.win_rate_ex_ties_percent===null?"n/a":m.win_rate_ex_ties_percent+"% win rate") : "n/a";}
     let html="<b>"+d.market+"</b><br>Listed OTC: "+d.symbols_listed_otc+" • Eligible: "+d.eligible_symbols+" • Included: "+d.included_pairs+" • Excluded: "+(d.excluded_pairs||[]).length;
-    ["1m","5m"].forEach(function(tf){
-      html+="<br><br><b>"+tf+" expiry — one active trade per pair</b><br>"+metric(a[tf]&&a[tf].one_active_trade_per_pair);
-      html+="<br><b>"+tf+" expiry — all signals</b><br>"+metric(a[tf]&&a[tf].signal_level);
-    });
+    ["1m","5m"].forEach(function(tf){html+="<br><br><b>"+tf+" expiry — one active trade per pair</b><br>"+metric(a[tf]&&a[tf].one_active_trade_per_pair);html+="<br><b>"+tf+" expiry — all signals</b><br>"+metric(a[tf]&&a[tf].signal_level);});
     html+="<br><br><small>API requests used: "+d.api_requests_used_this_run+" / "+d.daily_api_budget+"<br>"+(d.important_note||"")+"</small>";
     out.innerHTML=html;
     jsonOut.textContent=JSON.stringify(d,null,2);
-  }catch(e){
-    out.textContent="Connection error while running OTC research.";
-  }finally{
-    tokenInput.value="";
-    button.disabled=false;
-    button.textContent="RUN ALL-PAIRS RESEARCH";
-  }
+  }catch(e){out.textContent="Connection error while checking OTC research.";}
+  finally{tokenInput.value="";button.disabled=false;button.textContent="RUN ALL-PAIRS RESEARCH";}
 }
 
 /* TIMEFRAME CHANGE */
