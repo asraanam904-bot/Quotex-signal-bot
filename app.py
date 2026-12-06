@@ -1134,3 +1134,208 @@ def otcharts_quotex_live_candles():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
+
+# ---------------- OTC RESEARCH BACKTEST (isolated from live signal engine) ----------------
+OTC_RESEARCH_CACHE = {"created_at": 0, "result": None}
+OTC_RESEARCH_CACHE_TTL = 6 * 60 * 60
+
+
+def _research_trade_metrics(trades, payout_percent=None):
+    wins = sum(1 for t in trades if t["outcome"] == "WIN")
+    losses = sum(1 for t in trades if t["outcome"] == "LOSS")
+    ties = sum(1 for t in trades if t["outcome"] == "TIE")
+    decisive = wins + losses
+    win_rate = round(wins * 100.0 / decisive, 2) if decisive else None
+    payout = float(payout_percent) if payout_percent is not None else None
+    breakeven = round(100.0 / (1.0 + payout / 100.0), 2) if payout and payout > 0 else None
+    expected_value = round((wins * payout / 100.0 - losses) / len(trades), 4) if payout is not None and trades else None
+    return {
+        "trades": len(trades), "wins": wins, "losses": losses, "ties": ties,
+        "win_rate_ex_ties_percent": win_rate,
+        "max_consecutive_losses": max_consecutive_losses(trades),
+        "payout_percent": payout, "breakeven_win_rate_percent": breakeven,
+        "estimated_net_return_per_unit_stake": expected_value
+    }
+
+
+def _research_replay_pair(candles_5m, candles_1m, symbol, payout):
+    """Walk-forward replay; signal is evaluated at each closed 1m bar."""
+    signals = []
+    if len(candles_1m) < 80 or len(candles_5m) < 40:
+        return {"error": "Insufficient history", "candles_1m": len(candles_1m), "candles_5m": len(candles_5m)}
+
+    start_ts = candles_1m[0]["time"]
+    end_ts = candles_1m[-1]["time"]
+    span = max(1, end_ts - start_ts)
+    five_min_pointer = 0
+    closed_5m = []
+    for i in range(39, len(candles_1m) - 5):
+        decision_close = candles_1m[i]["time"] + 60
+        while five_min_pointer < len(candles_5m) and candles_5m[five_min_pointer]["time"] + 300 <= decision_close:
+            closed_5m.append(candles_5m[five_min_pointer])
+            five_min_pointer += 1
+        if len(closed_5m) < 40:
+            continue
+        # Require exact minute continuity from decision to the 5m expiry close.
+        contiguous = all(candles_1m[j]["time"] == candles_1m[j-1]["time"] + 60 for j in range(i+1, i+6))
+        if not contiguous:
+            continue
+        signal, score, setup, reasons = analyze_otc_strategy(closed_5m[-100:], candles_1m[max(0, i-99):i+1])
+        if signal not in ("BUY", "SELL"):
+            continue
+        entry = candles_1m[i+1]["open"]
+        signal_ts = candles_1m[i]["time"]
+        split_position = (signal_ts - start_ts) / span
+        split = "development" if split_position < 0.60 else ("validation" if split_position < 0.80 else "test")
+        row = {
+            "signal_time_utc": datetime.fromtimestamp(signal_ts, timezone.utc).isoformat(),
+            "symbol": symbol, "direction": signal, "score": score, "setup": setup,
+            "entry": entry, "split": split, "outcomes": {}
+        }
+        for expiry_name, exit_index in (("1m", i+1), ("5m", i+5)):
+            exit_price = candles_1m[exit_index]["close"]
+            if exit_price == entry:
+                outcome = "TIE"
+            elif (signal == "BUY" and exit_price > entry) or (signal == "SELL" and exit_price < entry):
+                outcome = "WIN"
+            else:
+                outcome = "LOSS"
+            row["outcomes"][expiry_name] = {
+                "outcome": outcome, "exit": exit_price,
+                "entry_time_utc": datetime.fromtimestamp(candles_1m[i+1]["time"], timezone.utc).isoformat(),
+                "expiry_close_time_utc": datetime.fromtimestamp(candles_1m[exit_index]["time"] + 60, timezone.utc).isoformat()
+            }
+        signals.append(row)
+
+    summaries = {}
+    for expiry_name in ("1m", "5m"):
+        signal_trades = []
+        executable_trades = []
+        busy_until = -1
+        # Keep indices so execution-level simulation only takes one active trade per pair.
+        for row in signals:
+            ts = datetime.fromisoformat(row["signal_time_utc"]).timestamp()
+            index = next((k for k, bar in enumerate(candles_1m) if bar["time"] == int(ts)), None)
+            if index is None:
+                continue
+            outcome = row["outcomes"][expiry_name]["outcome"]
+            trade = {"outcome": outcome, "setup": row["setup"], "split": row["split"]}
+            signal_trades.append(trade)
+            expiry_index = index + (1 if expiry_name == "1m" else 5)
+            if index > busy_until:
+                executable_trades.append(trade)
+                busy_until = expiry_index
+
+        split_metrics = {}
+        for split_name in ("development", "validation", "test"):
+            split_metrics[split_name] = {
+                "signal_level": _research_trade_metrics([t for t in signal_trades if t["split"] == split_name], payout),
+                "one_active_trade_per_pair": _research_trade_metrics([t for t in executable_trades if t["split"] == split_name], payout)
+            }
+        summaries[expiry_name] = {
+            "signal_level": _research_trade_metrics(signal_trades, payout),
+            "one_active_trade_per_pair": _research_trade_metrics(executable_trades, payout),
+            "chronological_splits": split_metrics
+        }
+    return {
+        "candles_1m": len(candles_1m), "candles_5m": len(candles_5m),
+        "history_start_utc": datetime.fromtimestamp(start_ts, timezone.utc).isoformat(),
+        "history_end_utc": datetime.fromtimestamp(end_ts, timezone.utc).isoformat(),
+        "signals": len(signals), "results": summaries,
+        "sample_trades": signals[-25:]
+    }
+
+
+@app.get("/api/research/otc")
+def otc_research_backtest():
+    """Read-only research endpoint. Does not alter live scanner or existing strategy."""
+    global DAILY_CALLS
+    try:
+        if OTC_RESEARCH_CACHE["result"] and time.time() - OTC_RESEARCH_CACHE["created_at"] < OTC_RESEARCH_CACHE_TTL:
+            return jsonify(OTC_RESEARCH_CACHE["result"])
+        if not OTC_KEY:
+            return jsonify({"ok": False, "error": "OTCHARTS_API_KEY missing"}), 500
+        if not _refresh_allowed():
+            return jsonify({"ok": False, "error": _credit_safe_error()}), 429
+
+        # Include every provider-listed OTC instrument supported by the existing six-letter symbol parser,
+        # regardless of current open/closed status. Unsupported non-six-letter symbols are reported as skipped.
+        response = requests.get("https://otcharts.com/v1/symbols",
+            params={"venue": "quotex"},
+            headers={"Authorization": f"Bearer {OTC_KEY}", "Accept": "application/json"}, timeout=20)
+        DAILY_CALLS += 1
+        response.raise_for_status()
+        payload = response.json()
+        body = payload.get("data", payload) if isinstance(payload, dict) else {}
+        rows = body.get("symbols", []) if isinstance(body, dict) else []
+        if not isinstance(rows, list):
+            raise RuntimeError("Unexpected OTCharts symbols response")
+
+        eligible = []
+        skipped = []
+        for row in rows:
+            if not isinstance(row, dict) or row.get("isOtc") is not True:
+                continue
+            raw_symbol = str(row.get("symbol", "")).strip()
+            try:
+                normalized = normalize_otc_symbol(raw_symbol)
+                eligible.append({"symbol": normalized, "payout": row.get("payout"), "open": row.get("open") is True})
+            except ValueError:
+                skipped.append({"symbol": raw_symbol, "reason": "Not supported by current six-letter symbol parser"})
+        # Protect the provider request budget before starting a multi-symbol audit.
+        required_calls = len(eligible) * 2
+        if DAILY_CALLS + required_calls > DAILY_BUDGET:
+            return jsonify({"ok": False, "error": "Insufficient remaining daily OTCharts request budget for the full audit",
+                "eligible_symbols": len(eligible), "estimated_requests": required_calls,
+                "calls_used": DAILY_CALLS, "daily_budget": DAILY_BUDGET}), 429
+
+        included, excluded = [], []
+        for item in eligible:
+            symbol = item["symbol"]
+            try:
+                c1, g1 = fetch_otc_history(symbol, "1min", 5000)
+                c5, g5 = fetch_otc_history(symbol, "5min", 5000)
+                if int((g1 or {}).get("missingBars") or 0) > 0 or int((g5 or {}).get("missingBars") or 0) > 0:
+                    excluded.append({"symbol": symbol, "reason": "Provider reports missing historical bars",
+                        "gaps_1m": g1, "gaps_5m": g5, "candles_1m": len(c1), "candles_5m": len(c5)})
+                    continue
+                pair_result = _research_replay_pair(c5, c1, symbol, item.get("payout"))
+                if pair_result.get("error"):
+                    excluded.append({"symbol": symbol, "reason": pair_result["error"],
+                        "candles_1m": pair_result.get("candles_1m"), "candles_5m": pair_result.get("candles_5m")})
+                    continue
+                included.append({"symbol": symbol, "provider_reports_open": item["open"],
+                    "provider_payout_percent": item.get("payout"), **pair_result})
+            except Exception as exc:
+                excluded.append({"symbol": symbol, "reason": type(exc).__name__ + ": " + str(exc)[:240]})
+
+        aggregate = {}
+        for expiry_name in ("1m", "5m"):
+            for mode in ("signal_level", "one_active_trade_per_pair"):
+                combined = []
+                for pair in included:
+                    # Aggregate from per-pair counts rather than merging trade records.
+                    pass
+                counts = {"trades": 0, "wins": 0, "losses": 0, "ties": 0}
+                for pair in included:
+                    m = pair["results"][expiry_name][mode]
+                    for key in counts:
+                        counts[key] += m[key]
+                decisive = counts["wins"] + counts["losses"]
+                counts["win_rate_ex_ties_percent"] = round(counts["wins"] * 100.0 / decisive, 2) if decisive else None
+                aggregate.setdefault(expiry_name, {})[mode] = counts
+
+        result = {
+            "ok": True, "market": "QUOTEX OTC", "strategy": "Frozen Version 1: 5m context + closed 1m confirmation",
+            "expiry_definitions": {"1m": "Next 1m candle open to its close", "5m": "Next 1m candle open to the close of the fifth complete 1m candle"},
+            "symbols_listed_otc": sum(1 for r in rows if isinstance(r, dict) and r.get("isOtc") is True),
+            "eligible_symbols": len(eligible), "included_pairs": len(included), "excluded_pairs": excluded,
+            "unsupported_symbols": skipped, "aggregate": aggregate, "pairs": included,
+            "api_requests_used_this_run": DAILY_CALLS, "daily_api_budget": DAILY_BUDGET,
+            "cache_ttl_seconds": OTC_RESEARCH_CACHE_TTL,
+            "important_note": "Historical candle-close results are an approximation of Quotex settlement. Payout-adjusted estimates use the provider's listed payout and are not guarantees."
+        }
+        OTC_RESEARCH_CACHE.update({"created_at": time.time(), "result": result})
+        return jsonify(result)
+    except (ValueError, RuntimeError, requests.RequestException) as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 502
