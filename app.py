@@ -1,5 +1,5 @@
 from flask import Flask, jsonify, request, render_template
-import os, time, statistics, requests, secrets
+import os, time, statistics, requests, secrets, threading
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
@@ -1280,7 +1280,80 @@ def _research_replay_pair(candles_5m, candles_1m, symbol, payout):
     }
 
 
+
+# Research jobs run in a background thread so browser/proxy request timeouts do not
+# terminate long all-symbol audits. Jobs are in-memory and tied to this web process.
+OTC_RESEARCH_JOBS = {}
+OTC_RESEARCH_JOBS_LOCK = threading.Lock()
+
+
+def _research_token_valid():
+    expected = os.getenv("OTC_RESEARCH_TOKEN", "").strip()
+    supplied = request.headers.get("X-Research-Token", "").strip()
+    return bool(expected and supplied and secrets.compare_digest(supplied, expected))
+
+
+def _research_job_worker(job_id, token):
+    try:
+        with app.test_request_context(
+            "/api/research/otc",
+            headers={"X-Research-Token": token}
+        ):
+            response = app.make_response(otc_research_backtest())
+            payload = response.get_json(silent=True) or {"ok": False, "error": "Invalid research response"}
+            with OTC_RESEARCH_JOBS_LOCK:
+                OTC_RESEARCH_JOBS[job_id].update({
+                    "status": "completed" if response.status_code < 400 and payload.get("ok") else "failed",
+                    "result": payload,
+                    "http_status": response.status_code,
+                    "finished_at": time.time()
+                })
+    except Exception as exc:
+        with OTC_RESEARCH_JOBS_LOCK:
+            if job_id in OTC_RESEARCH_JOBS:
+                OTC_RESEARCH_JOBS[job_id].update({
+                    "status": "failed",
+                    "result": {"ok": False, "error": type(exc).__name__ + ": " + str(exc)[:240]},
+                    "finished_at": time.time()
+                })
+
+
+@app.post("/api/research/otc")
+def start_otc_research():
+    if os.getenv("OTC_RESEARCH_ENABLED", "").strip().lower() != "true":
+        return jsonify({"ok": False, "error": "Research endpoint is disabled"}), 404
+    if not _research_token_valid():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    if OTC_RESEARCH_CACHE["result"] and time.time() - OTC_RESEARCH_CACHE["created_at"] < OTC_RESEARCH_CACHE_TTL:
+        return jsonify({"ok": True, "status": "completed", "result": OTC_RESEARCH_CACHE["result"], "cached": True})
+    with OTC_RESEARCH_JOBS_LOCK:
+        for existing_id, job in OTC_RESEARCH_JOBS.items():
+            if job.get("status") == "running":
+                return jsonify({"ok": True, "status": "running", "job_id": existing_id, "message": "Research is already running"})
+        job_id = secrets.token_urlsafe(18)
+        OTC_RESEARCH_JOBS[job_id] = {"status": "running", "created_at": time.time(), "result": None}
+    threading.Thread(target=_research_job_worker, args=(job_id, request.headers.get("X-Research-Token", "").strip()), daemon=True).start()
+    return jsonify({"ok": True, "status": "running", "job_id": job_id}), 202
+
+
 @app.get("/api/research/otc")
+def get_otc_research_status():
+    if os.getenv("OTC_RESEARCH_ENABLED", "").strip().lower() != "true":
+        return jsonify({"ok": False, "error": "Research endpoint is disabled"}), 404
+    if not _research_token_valid():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+    job_id = request.args.get("job_id", "").strip()
+    if not job_id:
+        if OTC_RESEARCH_CACHE["result"] and time.time() - OTC_RESEARCH_CACHE["created_at"] < OTC_RESEARCH_CACHE_TTL:
+            return jsonify({"ok": True, "status": "completed", "result": OTC_RESEARCH_CACHE["result"], "cached": True})
+        return jsonify({"ok": False, "error": "Provide job_id"}), 400
+    with OTC_RESEARCH_JOBS_LOCK:
+        job = OTC_RESEARCH_JOBS.get(job_id)
+        if not job:
+            return jsonify({"ok": False, "error": "Research job not found; start a new run"}), 404
+        return jsonify({"ok": True, "status": job["status"], "result": job.get("result")})
+
+
 def otc_research_backtest():
     """Read-only research endpoint. Does not alter live scanner or existing strategy."""
     global DAILY_CALLS
