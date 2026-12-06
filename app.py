@@ -1,11 +1,122 @@
-from flask import Flask, jsonify, request, render_template
-import os, time, statistics, requests
+from flask import Flask, jsonify, request, render_template, session, redirect, url_for
+import os, time, statistics, requests, secrets, hashlib, hmac, smtplib
+from email.message import EmailMessage
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 
 load_dotenv()
 app = Flask(__name__)
+app.secret_key = os.getenv("SECRET_KEY") or secrets.token_hex(32)
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SECURE=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=timedelta(minutes=30),
+)
+
+# Email OTP access lock. Configure these values in Render Environment.
+BOT_AUTH_EMAIL = os.getenv("BOT_AUTH_EMAIL", "").strip()
+SMTP_HOST = os.getenv("SMTP_HOST", "").strip()
+SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+SMTP_USER = os.getenv("SMTP_USER", "").strip()
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
+SMTP_FROM = os.getenv("SMTP_FROM", "").strip() or SMTP_USER
+OTP_REQUESTS_BY_IP = {}
+
+def send_login_otp(code):
+    if not all((BOT_AUTH_EMAIL, SMTP_HOST, SMTP_USER, SMTP_PASSWORD, SMTP_FROM)):
+        raise RuntimeError("Email OTP is not configured. Set BOT_AUTH_EMAIL, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM and SECRET_KEY in Render.")
+    message = EmailMessage()
+    message["Subject"] = "Your Quotex Signal Bot login code"
+    message["From"] = SMTP_FROM
+    message["To"] = BOT_AUTH_EMAIL
+    message.set_content(
+        f"Your Quotex Signal Bot verification code is: {code}\n\n"
+        "This code expires in 5 minutes and can be used once. "
+        "If you did not request it, ignore this email."
+    )
+    if SMTP_PORT == 465:
+        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=20) as smtp:
+            smtp.login(SMTP_USER, SMTP_PASSWORD)
+            smtp.send_message(message)
+    else:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as smtp:
+            smtp.ehlo()
+            smtp.starttls()
+            smtp.ehlo()
+            smtp.login(SMTP_USER, SMTP_PASSWORD)
+            smtp.send_message(message)
+
+@app.before_request
+def require_email_otp():
+    public_endpoints = {"login", "request_otp", "verify_otp", "logout", "static"}
+    if request.endpoint in public_endpoints:
+        return None
+    if session.get("bot_authenticated"):
+        # Keep authentication in a browser-session cookie; closing the browser ends it.
+        session.permanent = False
+        return None
+    if request.path.startswith("/api/"):
+        return jsonify({"ok": False, "error": "Email verification required", "login": "/login"}), 401
+    return redirect(url_for("login"))
+
+@app.get("/login")
+def login():
+    if session.get("bot_authenticated"):
+        return redirect(url_for("home"))
+    return render_template("login.html")
+
+@app.post("/api/auth/request-otp")
+def request_otp():
+    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "unknown").split(",")[0].strip()
+    now = time.time()
+    previous = OTP_REQUESTS_BY_IP.get(ip, 0)
+    if now - previous < 60:
+        return jsonify({"ok": False, "error": "Please wait 60 seconds before requesting another code."}), 429
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    salt = secrets.token_hex(16)
+    session.clear()
+    session["otp_salt"] = salt
+    session["otp_hash"] = hmac.new(app.secret_key.encode(), f"{salt}:{code}".encode(), hashlib.sha256).hexdigest()
+    session["otp_expires"] = now + 300
+    session["otp_attempts"] = 0
+    try:
+        send_login_otp(code)
+        OTP_REQUESTS_BY_IP[ip] = now
+        return jsonify({"ok": True, "message": "A verification code has been sent to your registered email address."})
+    except Exception as exc:
+        session.clear()
+        app.logger.exception("Unable to send login OTP")
+        return jsonify({"ok": False, "error": str(exc)}), 503
+
+@app.post("/api/auth/verify-otp")
+def verify_otp():
+    data = request.get_json(silent=True) or {}
+    code = str(data.get("code", "")).strip()
+    expected = session.get("otp_hash")
+    salt = session.get("otp_salt")
+    if not expected or not salt or time.time() > float(session.get("otp_expires", 0)):
+        session.clear()
+        return jsonify({"ok": False, "error": "Code expired. Request a new code."}), 400
+    attempts = int(session.get("otp_attempts", 0)) + 1
+    session["otp_attempts"] = attempts
+    supplied = hmac.new(app.secret_key.encode(), f"{salt}:{code}".encode(), hashlib.sha256).hexdigest()
+    if not (len(code) == 6 and code.isdigit() and hmac.compare_digest(expected, supplied)):
+        if attempts >= 5:
+            session.clear()
+            return jsonify({"ok": False, "error": "Too many incorrect attempts. Request a new code."}), 429
+        return jsonify({"ok": False, "error": f"Incorrect code. {5-attempts} attempts remaining."}), 400
+    session.clear()
+    session["bot_authenticated"] = True
+    # Use a non-permanent cookie so a fresh browser session must request a new OTP.
+    session.permanent = False
+    return jsonify({"ok": True, "redirect": "/"})
+
+@app.route("/logout", methods=["GET", "POST"])
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
 
 OTC_KEY = os.getenv("OTCHARTS_API_KEY", "").strip()
 TV_TOKEN = os.getenv("TV_WEBHOOK_TOKEN", "CHANGE_ME")

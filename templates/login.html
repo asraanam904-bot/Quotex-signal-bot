@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Secure Login • Quotex Signal Bot</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#070b14;color:#f4f7ff;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;padding:20px}
+.card{width:min(100%,420px);background:#101827;border:1px solid #26344d;border-radius:20px;padding:24px}
+h1{font-size:24px;margin:0 0 8px}.sub{color:#9eabc4;font-size:14px;line-height:1.5;margin-bottom:20px}
+input,button{width:100%;height:50px;border-radius:12px;border:1px solid #33435f;background:#0a1120;color:white;padding:0 14px;font-size:17px}
+button{background:#f28a1a;color:#111;border:0;font-weight:800;margin-top:12px;cursor:pointer}
+#verify{display:none}#status{min-height:42px;color:#f2cc60;font-size:13px;line-height:1.5;margin-top:14px;overflow-wrap:anywhere}
+small{color:#8290a8}
+</style>
+</head>
+<body>
+<div class="card">
+<h1>🔐 Secure bot login</h1>
+<div class="sub">A one-time verification code will be sent to your registered email.</div>
+<div id="sendArea"><button id="send" onclick="sendCode()">SEND LOGIN CODE</button></div>
+<div id="verify">
+<input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Enter 6-digit code">
+<button id="verifyBtn" onclick="verifyCode()">UNLOCK SIGNAL BOT</button>
+</div>
+<div id="status" role="status"></div>
+<small>Codes expire in 5 minutes. Closing the browser ends the login session; a new browser session requires a fresh email code.</small>
+</div>
+<script>
+async function sendCode(){
+ const btn=document.getElementById("send"), status=document.getElementById("status");
+ btn.disabled=true;btn.textContent="SENDING...";
+ try{
+  const r=await fetch("/api/auth/request-otp",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+  const d=await r.json();status.textContent=d.message||d.error||"Unable to send code.";
+  if(r.ok){document.getElementById("verify").style.display="block";document.getElementById("code").focus();}
+ }catch(e){status.textContent="Connection error. Please try again.";}
+ finally{btn.disabled=false;btn.textContent="RESEND CODE";}
+}
+async function verifyCode(){
+ const code=document.getElementById("code").value.trim(),btn=document.getElementById("verifyBtn"),status=document.getElementById("status");
+ if(!/^\\d{6}$/.test(code)){status.textContent="Enter the 6-digit code.";return;}
+ btn.disabled=true;btn.textContent="VERIFYING...";
+ try{
+  const r=await fetch("/api/auth/verify-otp",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})});
+  const d=await r.json();
+  if(r.ok&&d.ok){location.replace(d.redirect||"/");return;}
+  status.textContent=d.error||"Verification failed.";
+ }catch(e){status.textContent="Connection error. Please try again.";}
+ finally{btn.disabled=false;btn.textContent="UNLOCK SIGNAL BOT";}
+}
+document.getElementById("code").addEventListener("keydown",e=>{if(e.key==="Enter")verifyCode();});
+</script>
+</body>
+</html>
