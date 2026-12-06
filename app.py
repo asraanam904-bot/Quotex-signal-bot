@@ -1336,8 +1336,12 @@ def otc_research_backtest():
             try:
                 c1, g1 = fetch_otc_history(symbol, "1min", 5000)
                 c5, g5 = fetch_otc_history(symbol, "5min", 5000)
+                # Only audit 5m continuity over the period relevant to the 1m replay,
+                # retaining up to 100 earlier 5m bars for indicator warm-up.
+                warmup_start = c1[0]["time"] - (300 * 100)
+                c5_relevant = [bar for bar in c5 if warmup_start <= bar["time"] <= c1[-1]["time"]]
                 actual_gaps_1m = _research_find_gaps(c1, 60)
-                actual_gaps_5m = _research_find_gaps(c5, 300)
+                actual_gaps_5m = _research_find_gaps(c5_relevant, 300)
                 provider_missing_1m = int((g1 or {}).get("missingBars") or 0)
                 provider_missing_5m = int((g5 or {}).get("missingBars") or 0)
                 if provider_missing_1m > 0 or provider_missing_5m > 0 or actual_gaps_1m or actual_gaps_5m:
@@ -1345,9 +1349,9 @@ def otc_research_backtest():
                         "provider_gaps_1m": g1, "provider_gaps_5m": g5,
                         "timestamp_gap_count_1m": len(actual_gaps_1m), "timestamp_gap_count_5m": len(actual_gaps_5m),
                         "sample_timestamp_gaps_1m": actual_gaps_1m[:5], "sample_timestamp_gaps_5m": actual_gaps_5m[:5],
-                        "candles_1m": len(c1), "candles_5m": len(c5)})
+                        "candles_1m": len(c1), "candles_5m_relevant": len(c5_relevant)})
                     continue
-                pair_result = _research_replay_pair(c5, c1, symbol, item.get("payout"))
+                pair_result = _research_replay_pair(c5_relevant, c1, symbol, item.get("payout"))
                 if pair_result.get("error"):
                     excluded.append({"symbol": symbol, "reason": pair_result["error"],
                         "candles_1m": pair_result.get("candles_1m"), "candles_5m": pair_result.get("candles_5m")})
