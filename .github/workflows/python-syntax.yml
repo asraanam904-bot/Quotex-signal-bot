@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [research/otc-history-audit]
+    branches: [research/otc-history-audit, research/strategy-lab-v1]
 
 jobs:
   syntax:
@@ -15,4 +15,4 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile application
-        run: python -m py_compile app.py
+        run: python -m py_compile app.py research_strategies.py
