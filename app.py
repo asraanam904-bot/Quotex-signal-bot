@@ -3,6 +3,7 @@ import os, time, statistics, requests, secrets
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
+from research_strategies import compare_strategies
 
 load_dotenv()
 app = Flask(__name__)
@@ -1351,6 +1352,10 @@ def otc_research_backtest():
                         "candles_1m": len(c1), "candles_5m_relevant": len(c5_relevant)})
                     continue
                 pair_result = _research_replay_pair(c5_relevant, c1, symbol, item.get("payout"))
+                if not pair_result.get("error"):
+                    pair_result["strategy_comparison"] = compare_strategies(
+                        c5_relevant, c1, item.get("payout")
+                    )
                 if pair_result.get("error"):
                     excluded.append({"symbol": symbol, "reason": pair_result["error"],
                         "candles_1m": pair_result.get("candles_1m"), "candles_5m": pair_result.get("candles_5m")})
