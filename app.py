@@ -1132,5 +1132,261 @@ def otcharts_quotex_live_candles():
         return jsonify({"ok": False, "error": type(e).__name__, "details": str(e)}), 502
 
 
+
+# ---------------- OTC RESEARCH BACKTEST (isolated from live signal engine) ----------------
+OTC_RESEARCH_CACHE = {"created_at": 0, "result": None}
+OTC_RESEARCH_CACHE_TTL = 6 * 60 * 60
+
+
+def _research_parse_payout(value):
+    """Return a numeric percentage only when the provider value is unambiguous."""
+    if value is None:
+        return None
+    try:
+        if isinstance(value, str):
+            cleaned = value.strip().replace("%", "").replace(",", ".")
+            if not cleaned:
+                return None
+            number = float(cleaned)
+        else:
+            number = float(value)
+        return number if 1 <= number <= 100 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _research_find_gaps(candles, interval_seconds_value):
+    """Detect timestamp gaps independently of provider-supplied gap metadata."""
+    gaps = []
+    for previous, current in zip(candles, candles[1:]):
+        delta = int(current["time"]) - int(previous["time"])
+        if delta != interval_seconds_value:
+            gaps.append({
+                "after_utc": datetime.fromtimestamp(previous["time"], timezone.utc).isoformat(),
+                "before_utc": datetime.fromtimestamp(current["time"], timezone.utc).isoformat(),
+                "missing_bars_estimate": max(0, delta // interval_seconds_value - 1)
+            })
+    return gaps
+
+
+def _research_trade_metrics(trades, payout_percent=None):
+    wins = sum(1 for t in trades if t["outcome"] == "WIN")
+    losses = sum(1 for t in trades if t["outcome"] == "LOSS")
+    ties = sum(1 for t in trades if t["outcome"] == "TIE")
+    decisive = wins + losses
+    win_rate = round(wins * 100.0 / decisive, 2) if decisive else None
+    payout = _research_parse_payout(payout_percent)
+    breakeven = round(100.0 / (1.0 + payout / 100.0), 2) if payout is not None else None
+    expected_value = round((wins * payout / 100.0 - losses) / len(trades), 4) if payout is not None and trades else None
+    return {
+        "trades": len(trades), "wins": wins, "losses": losses, "ties": ties,
+        "win_rate_ex_ties_percent": win_rate,
+        "max_consecutive_losses": max_consecutive_losses(trades),
+        "payout_percent": payout, "breakeven_win_rate_percent": breakeven,
+        "estimated_net_return_per_unit_stake": expected_value
+    }
+
+
+def _research_replay_pair(candles_5m, candles_1m, symbol, payout):
+    """Walk-forward replay; signal is evaluated at each closed 1m bar."""
+    signals = []
+    if len(candles_1m) < 80 or len(candles_5m) < 40:
+        return {"error": "Insufficient history", "candles_1m": len(candles_1m), "candles_5m": len(candles_5m)}
+
+    start_ts = candles_1m[0]["time"]
+    end_ts = candles_1m[-1]["time"]
+    span = max(1, end_ts - start_ts)
+    five_min_pointer = 0
+    closed_5m = []
+    for i in range(39, len(candles_1m) - 5):
+        decision_close = candles_1m[i]["time"] + 60
+        while five_min_pointer < len(candles_5m) and candles_5m[five_min_pointer]["time"] + 300 <= decision_close:
+            closed_5m.append(candles_5m[five_min_pointer])
+            five_min_pointer += 1
+        if len(closed_5m) < 40:
+            continue
+        # Require exact minute continuity from decision to the 5m expiry close.
+        contiguous = all(candles_1m[j]["time"] == candles_1m[j-1]["time"] + 60 for j in range(i+1, i+6))
+        if not contiguous:
+            continue
+        signal, score, setup, reasons = analyze_otc_strategy(closed_5m[-100:], candles_1m[max(0, i-99):i+1])
+        if signal not in ("BUY", "SELL"):
+            continue
+        entry = candles_1m[i+1]["open"]
+        signal_ts = candles_1m[i]["time"]
+        split_position = (signal_ts - start_ts) / span
+        split = "development" if split_position < 0.60 else ("validation" if split_position < 0.80 else "test")
+        row = {
+            "signal_time_utc": datetime.fromtimestamp(signal_ts, timezone.utc).isoformat(),
+            "symbol": symbol, "direction": signal, "score": score, "setup": setup,
+            "entry": entry, "split": split, "outcomes": {}
+        }
+        for expiry_name, exit_index in (("1m", i+1), ("5m", i+5)):
+            exit_price = candles_1m[exit_index]["close"]
+            if exit_price == entry:
+                outcome = "TIE"
+            elif (signal == "BUY" and exit_price > entry) or (signal == "SELL" and exit_price < entry):
+                outcome = "WIN"
+            else:
+                outcome = "LOSS"
+            row["outcomes"][expiry_name] = {
+                "outcome": outcome, "exit": exit_price,
+                "entry_time_utc": datetime.fromtimestamp(candles_1m[i+1]["time"], timezone.utc).isoformat(),
+                "expiry_close_time_utc": datetime.fromtimestamp(candles_1m[exit_index]["time"] + 60, timezone.utc).isoformat()
+            }
+        signals.append(row)
+
+    summaries = {}
+    for expiry_name in ("1m", "5m"):
+        signal_trades = []
+        executable_trades = []
+        busy_until = -1
+        # Keep indices so execution-level simulation only takes one active trade per pair.
+        signal_by_timestamp = {
+            int(datetime.fromisoformat(row["signal_time_utc"]).timestamp()): row
+            for row in signals
+        }
+        for index, bar in enumerate(candles_1m):
+            row = signal_by_timestamp.get(int(bar["time"]))
+            if row is None:
+                continue
+            outcome = row["outcomes"][expiry_name]["outcome"]
+            trade = {"outcome": outcome, "setup": row["setup"], "split": row["split"]}
+            signal_trades.append(trade)
+            expiry_index = index + (1 if expiry_name == "1m" else 5)
+            # A new signal at the previous trade's expiry close can enter the next candle.
+            if index >= busy_until:
+                executable_trades.append(trade)
+                busy_until = expiry_index
+
+        split_metrics = {}
+        for split_name in ("development", "validation", "test"):
+            split_metrics[split_name] = {
+                "signal_level": _research_trade_metrics([t for t in signal_trades if t["split"] == split_name], payout),
+                "one_active_trade_per_pair": _research_trade_metrics([t for t in executable_trades if t["split"] == split_name], payout)
+            }
+        summaries[expiry_name] = {
+            "signal_level": _research_trade_metrics(signal_trades, payout),
+            "one_active_trade_per_pair": _research_trade_metrics(executable_trades, payout),
+            "chronological_splits": split_metrics
+        }
+    return {
+        "candles_1m": len(candles_1m), "candles_5m": len(candles_5m),
+        "history_start_utc": datetime.fromtimestamp(start_ts, timezone.utc).isoformat(),
+        "history_end_utc": datetime.fromtimestamp(end_ts, timezone.utc).isoformat(),
+        "signals": len(signals), "results": summaries,
+        "sample_trades": signals[-25:]
+    }
+
+
+@app.get("/api/research/otc")
+def otc_research_backtest():
+    """Read-only research endpoint. Does not alter live scanner or existing strategy."""
+    global DAILY_CALLS
+    try:
+        # Keep this expensive route disabled on public deployments unless explicitly enabled.
+        if os.getenv("OTC_RESEARCH_ENABLED", "").strip().lower() != "true":
+            return jsonify({"ok": False, "error": "Research endpoint is disabled"}), 404
+        research_token = os.getenv("OTC_RESEARCH_TOKEN", "").strip()
+        supplied_token = request.headers.get("X-Research-Token", "").strip()
+        if not research_token or not supplied_token or not secrets.compare_digest(supplied_token, research_token):
+            return jsonify({"ok": False, "error": "Unauthorized"}), 401
+        if OTC_RESEARCH_CACHE["result"] and time.time() - OTC_RESEARCH_CACHE["created_at"] < OTC_RESEARCH_CACHE_TTL:
+            return jsonify(OTC_RESEARCH_CACHE["result"])
+        if not OTC_KEY:
+            return jsonify({"ok": False, "error": "OTCHARTS_API_KEY missing"}), 500
+        if not _refresh_allowed():
+            return jsonify({"ok": False, "error": _credit_safe_error()}), 429
+
+        # Include every provider-listed OTC instrument supported by the existing six-letter symbol parser,
+        # regardless of current open/closed status. Unsupported non-six-letter symbols are reported as skipped.
+        response = requests.get("https://otcharts.com/v1/symbols",
+            params={"venue": "quotex"},
+            headers={"Authorization": f"Bearer {OTC_KEY}", "Accept": "application/json"}, timeout=20)
+        DAILY_CALLS += 1
+        response.raise_for_status()
+        payload = response.json()
+        body = payload.get("data", payload) if isinstance(payload, dict) else {}
+        rows = body.get("symbols", []) if isinstance(body, dict) else []
+        if not isinstance(rows, list):
+            raise RuntimeError("Unexpected OTCharts symbols response")
+
+        eligible = []
+        skipped = []
+        for row in rows:
+            if not isinstance(row, dict) or row.get("isOtc") is not True:
+                continue
+            raw_symbol = str(row.get("symbol", "")).strip()
+            try:
+                normalized = normalize_otc_symbol(raw_symbol)
+                eligible.append({"symbol": normalized, "payout": row.get("payout"), "open": row.get("open") is True})
+            except ValueError:
+                skipped.append({"symbol": raw_symbol, "reason": "Not supported by current six-letter symbol parser"})
+        # Protect the provider request budget before starting a multi-symbol audit.
+        required_calls = len(eligible) * 2
+        if DAILY_CALLS + required_calls > DAILY_BUDGET:
+            return jsonify({"ok": False, "error": "Insufficient remaining daily OTCharts request budget for the full audit",
+                "eligible_symbols": len(eligible), "estimated_requests": required_calls,
+                "calls_used": DAILY_CALLS, "daily_budget": DAILY_BUDGET}), 429
+
+        included, excluded = [], []
+        for item in eligible:
+            symbol = item["symbol"]
+            try:
+                c1, g1 = fetch_otc_history(symbol, "1min", 5000)
+                c5, g5 = fetch_otc_history(symbol, "5min", 5000)
+                # Only audit 5m continuity over the period relevant to the 1m replay,
+                # retaining up to 100 earlier 5m bars for indicator warm-up.
+                warmup_start = c1[0]["time"] - (300 * 100)
+                c5_relevant = [bar for bar in c5 if warmup_start <= bar["time"] <= c1[-1]["time"]]
+                actual_gaps_1m = _research_find_gaps(c1, 60)
+                actual_gaps_5m = _research_find_gaps(c5_relevant, 300)
+                provider_missing_1m = int((g1 or {}).get("missingBars") or 0)
+                provider_missing_5m = int((g5 or {}).get("missingBars") or 0)
+                if provider_missing_1m > 0 or provider_missing_5m > 0 or actual_gaps_1m or actual_gaps_5m:
+                    excluded.append({"symbol": symbol, "reason": "Historical candle gaps detected; excluded to avoid biased replay",
+                        "provider_gaps_1m": g1, "provider_gaps_5m": g5,
+                        "timestamp_gap_count_1m": len(actual_gaps_1m), "timestamp_gap_count_5m": len(actual_gaps_5m),
+                        "sample_timestamp_gaps_1m": actual_gaps_1m[:5], "sample_timestamp_gaps_5m": actual_gaps_5m[:5],
+                        "candles_1m": len(c1), "candles_5m_relevant": len(c5_relevant)})
+                    continue
+                pair_result = _research_replay_pair(c5_relevant, c1, symbol, item.get("payout"))
+                if pair_result.get("error"):
+                    excluded.append({"symbol": symbol, "reason": pair_result["error"],
+                        "candles_1m": pair_result.get("candles_1m"), "candles_5m": pair_result.get("candles_5m")})
+                    continue
+                included.append({"symbol": symbol, "provider_reports_open": item["open"],
+                    "provider_payout_percent": _research_parse_payout(item.get("payout")), **pair_result})
+            except Exception as exc:
+                excluded.append({"symbol": symbol, "reason": type(exc).__name__ + ": " + str(exc)[:240]})
+
+        aggregate = {}
+        for expiry_name in ("1m", "5m"):
+            for mode in ("signal_level", "one_active_trade_per_pair"):
+                counts = {"trades": 0, "wins": 0, "losses": 0, "ties": 0}
+                for pair in included:
+                    m = pair["results"][expiry_name][mode]
+                    for key in counts:
+                        counts[key] += m[key]
+                decisive = counts["wins"] + counts["losses"]
+                counts["win_rate_ex_ties_percent"] = round(counts["wins"] * 100.0 / decisive, 2) if decisive else None
+                aggregate.setdefault(expiry_name, {})[mode] = counts
+
+        result = {
+            "ok": True, "market": "QUOTEX OTC", "strategy": "Frozen Version 1: 5m context + closed 1m confirmation",
+            "expiry_definitions": {"1m": "Next 1m candle open to its close", "5m": "Next 1m candle open to the close of the fifth complete 1m candle"},
+            "symbols_listed_otc": sum(1 for r in rows if isinstance(r, dict) and r.get("isOtc") is True),
+            "eligible_symbols": len(eligible), "included_pairs": len(included), "excluded_pairs": excluded,
+            "unsupported_symbols": skipped, "aggregate": aggregate, "pairs": included,
+            "api_requests_used_this_run": DAILY_CALLS, "daily_api_budget": DAILY_BUDGET,
+            "cache_ttl_seconds": OTC_RESEARCH_CACHE_TTL,
+            "important_note": "Historical candle-close results are an approximation of Quotex settlement. Payout-adjusted estimates use the provider's listed payout and are not guarantees."
+        }
+        OTC_RESEARCH_CACHE.update({"created_at": time.time(), "result": result})
+        return jsonify(result)
+    except (ValueError, RuntimeError, requests.RequestException) as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 502
+
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
