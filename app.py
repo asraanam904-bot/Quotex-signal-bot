@@ -32,7 +32,7 @@ def send_login_otp(code):
     message["From"] = SMTP_FROM
     message["To"] = BOT_AUTH_EMAIL
     message.set_content(
-        f"Your Quotex Signal Bot verification code is: {code}\\n\\n"
+        f"Your Quotex Signal Bot verification code is: {code}\n\n"
         "This code expires in 5 minutes and can be used once. "
         "If you did not request it, ignore this email."
     )
