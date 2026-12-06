@@ -244,6 +244,15 @@ Expiry: —
   <div id="btResult" class="warn" style="margin-top:12px">Backtest not run yet.</div>
 </div>
 
+<div class="card">
+  <div style="font-weight:800;margin-bottom:8px">🧪 All-Pairs OTC Research Lab</div>
+  <div class="sub">Run the protected historical audit across supported OTC pairs. Your research token is sent only in the request header and is not saved by this page.</div>
+  <input id="researchToken" type="password" autocomplete="off" placeholder="Enter OTC research token" aria-label="Research token" style="margin-top:10px">
+  <button id="researchRunBtn" onclick="runOtcResearch()" style="margin-top:10px;background:#7c3aed">RUN ALL-PAIRS RESEARCH</button>
+  <div id="researchResult" class="warn" style="margin-top:12px">Research not run yet.</div>
+  <details style="margin-top:10px"><summary style="cursor:pointer;color:#b9c7df">Full research JSON</summary><pre id="researchJson" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;font-size:11px;color:#dbe3f5"></pre></details>
+</div>
+
 <div class="card warn">
 
 ⚠️ This is a decision-aid signal engine, not a guarantee.
@@ -540,6 +549,44 @@ async function runBacktest(){
       "<br><small>"+d.history_start_utc+" → "+d.history_end_utc+
       "<br>"+d.note+"</small>";
   }catch(e){out.textContent="Connection error while running backtest.";}
+}
+
+async function runOtcResearch(){
+  const tokenInput=document.getElementById("researchToken");
+  const token=tokenInput.value.trim();
+  const out=document.getElementById("researchResult");
+  const jsonOut=document.getElementById("researchJson");
+  const button=document.getElementById("researchRunBtn");
+  if(!token){out.textContent="Enter your OTC_RESEARCH_TOKEN first.";return;}
+  button.disabled=true;
+  button.textContent="RUNNING RESEARCH…";
+  out.textContent="Fetching supported OTC pairs and historical candles. This may take a while…";
+  jsonOut.textContent="";
+  try{
+    const r=await fetch("/api/research/otc",{method:"GET",cache:"no-store",headers:{"X-Research-Token":token}});
+    const d=await r.json();
+    if(!r.ok||!d.ok){
+      out.textContent="Research error ("+r.status+"): "+(d.error||"Request failed");
+      jsonOut.textContent=JSON.stringify(d,null,2);
+      return;
+    }
+    const a=d.aggregate||{};
+    function metric(m){return m ? m.trades+" trades • "+m.wins+"W / "+m.losses+"L / "+m.ties+"T • "+(m.win_rate_ex_ties_percent===null?"n/a":m.win_rate_ex_ties_percent+"% win rate") : "n/a";}
+    let html="<b>"+d.market+"</b><br>Listed OTC: "+d.symbols_listed_otc+" • Eligible: "+d.eligible_symbols+" • Included: "+d.included_pairs+" • Excluded: "+(d.excluded_pairs||[]).length;
+    ["1m","5m"].forEach(function(tf){
+      html+="<br><br><b>"+tf+" expiry — one active trade per pair</b><br>"+metric(a[tf]&&a[tf].one_active_trade_per_pair);
+      html+="<br><b>"+tf+" expiry — all signals</b><br>"+metric(a[tf]&&a[tf].signal_level);
+    });
+    html+="<br><br><small>API requests used: "+d.api_requests_used_this_run+" / "+d.daily_api_budget+"<br>"+(d.important_note||"")+"</small>";
+    out.innerHTML=html;
+    jsonOut.textContent=JSON.stringify(d,null,2);
+  }catch(e){
+    out.textContent="Connection error while running OTC research.";
+  }finally{
+    tokenInput.value="";
+    button.disabled=false;
+    button.textContent="RUN ALL-PAIRS RESEARCH";
+  }
 }
 
 /* TIMEFRAME CHANGE */
