@@ -1254,7 +1254,8 @@ def _research_replay_pair(candles_5m, candles_1m, symbol, payout):
             trade = {"outcome": outcome, "setup": row["setup"], "split": row["split"]}
             signal_trades.append(trade)
             expiry_index = index + (1 if expiry_name == "1m" else 5)
-            if index > busy_until:
+            # A new signal at the previous trade's expiry close can enter the next candle.
+            if index >= busy_until:
                 executable_trades.append(trade)
                 busy_until = expiry_index
 
