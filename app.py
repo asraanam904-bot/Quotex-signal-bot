@@ -54,7 +54,8 @@ def require_email_otp():
     if request.endpoint in public_endpoints:
         return None
     if session.get("bot_authenticated"):
-        session.permanent = True
+        # Keep authentication in a browser-session cookie; closing the browser ends it.
+        session.permanent = False
         return None
     if request.path.startswith("/api/"):
         return jsonify({"ok": False, "error": "Email verification required", "login": "/login"}), 401
@@ -108,7 +109,8 @@ def verify_otp():
         return jsonify({"ok": False, "error": f"Incorrect code. {5-attempts} attempts remaining."}), 400
     session.clear()
     session["bot_authenticated"] = True
-    session.permanent = True
+    # Use a non-permanent cookie so a fresh browser session must request a new OTP.
+    session.permanent = False
     return jsonify({"ok": True, "redirect": "/"})
 
 @app.route("/logout", methods=["GET", "POST"])
