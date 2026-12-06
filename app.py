@@ -1152,7 +1152,7 @@ def _research_parse_payout(value):
             number = float(cleaned)
         else:
             number = float(value)
-        return number if 0 < number <= 100 else None
+        return number if 1 <= number <= 100 else None
     except (TypeError, ValueError, OverflowError):
         return None
 
@@ -1244,10 +1244,13 @@ def _research_replay_pair(candles_5m, candles_1m, symbol, payout):
         executable_trades = []
         busy_until = -1
         # Keep indices so execution-level simulation only takes one active trade per pair.
-        for row in signals:
-            ts = datetime.fromisoformat(row["signal_time_utc"]).timestamp()
-            index = next((k for k, bar in enumerate(candles_1m) if bar["time"] == int(ts)), None)
-            if index is None:
+        signal_by_timestamp = {
+            int(datetime.fromisoformat(row["signal_time_utc"]).timestamp()): row
+            for row in signals
+        }
+        for index, bar in enumerate(candles_1m):
+            row = signal_by_timestamp.get(int(bar["time"]))
+            if row is None:
                 continue
             outcome = row["outcomes"][expiry_name]["outcome"]
             trade = {"outcome": outcome, "setup": row["setup"], "split": row["split"]}
@@ -1282,6 +1285,9 @@ def otc_research_backtest():
     """Read-only research endpoint. Does not alter live scanner or existing strategy."""
     global DAILY_CALLS
     try:
+        # Keep this expensive route disabled on public deployments unless explicitly enabled.
+        if os.getenv("OTC_RESEARCH_ENABLED", "").strip().lower() != "true":
+            return jsonify({"ok": False, "error": "Research endpoint is disabled"}), 404
         if OTC_RESEARCH_CACHE["result"] and time.time() - OTC_RESEARCH_CACHE["created_at"] < OTC_RESEARCH_CACHE_TTL:
             return jsonify(OTC_RESEARCH_CACHE["result"])
         if not OTC_KEY:
@@ -1350,10 +1356,6 @@ def otc_research_backtest():
         aggregate = {}
         for expiry_name in ("1m", "5m"):
             for mode in ("signal_level", "one_active_trade_per_pair"):
-                combined = []
-                for pair in included:
-                    # Aggregate from per-pair counts rather than merging trade records.
-                    pass
                 counts = {"trades": 0, "wins": 0, "losses": 0, "ties": 0}
                 for pair in included:
                     m = pair["results"][expiry_name][mode]
