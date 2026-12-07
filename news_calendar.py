@@ -8,12 +8,11 @@ signals rather than silently treating the calendar as empty.
 import threading
 import time
 from datetime import datetime, timezone, timedelta
-from email.utils import parsedate_to_datetime
 
 import requests
 
 FEED_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
-REFRESH_SECONDS = 30 * 60
+REFRESH_SECONDS = 60 * 60
 MAX_STALE_SECONDS = 2 * 60 * 60
 _HIGH_BEFORE = 30
 _HIGH_AFTER = 30
