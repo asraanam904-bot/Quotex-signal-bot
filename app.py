@@ -3,7 +3,7 @@ import os, time, statistics, requests, secrets, threading
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
-from research_strategies import compare_strategies
+from research_strategies import compare_strategies, compare_liquidity_parameter_lab
 
 load_dotenv()
 app = Flask(__name__)
@@ -1398,6 +1398,43 @@ def _aggregate_strategy_results(included_pairs):
     return output
 
 
+
+def _aggregate_liquidity_parameter_lab(included_pairs):
+    """Pool candidates and select strictly on development split."""
+    pooled = {}
+    for pair in included_pairs:
+        for key, candidate in pair.get("liquidity_parameter_lab", {}).items():
+            item = pooled.setdefault(key, {"parameters": candidate.get("parameters", {}),
+                                           "development": [], "validation": [], "test": []})
+            for split in ("development", "validation", "test"):
+                if candidate.get(split):
+                    item[split].append(candidate[split])
+    def combine(items):
+        trades=sum(x.get("trades",0) for x in items); wins=sum(x.get("wins",0) for x in items)
+        losses=sum(x.get("losses",0) for x in items); ties=sum(x.get("ties",0) for x in items)
+        decisive=wins+losses
+        weighted=[(x["estimated_net_return_per_unit_stake"],x["trades"]) for x in items
+                  if x.get("estimated_net_return_per_unit_stake") is not None and x.get("trades",0)]
+        net=sum(v*n for v,n in weighted)/sum(n for _,n in weighted) if weighted else None
+        return {"trades":trades,"wins":wins,"losses":losses,"ties":ties,
+                "win_rate_ex_ties_percent":round(100*wins/decisive,2) if decisive else None,
+                "estimated_net_return_per_unit_stake":round(net,4) if net is not None else None}
+    for candidate in pooled.values():
+        for split in ("development","validation","test"):
+            candidate[split]=combine(candidate[split])
+    eligible=[(key,val) for key,val in pooled.items()
+              if val["development"]["trades"]>=100 and
+              val["development"]["estimated_net_return_per_unit_stake"] is not None]
+    selected=max(eligible,key=lambda x:x[1]["development"]["estimated_net_return_per_unit_stake"]) if eligible else None
+    return {"selection_basis":"Development split only; validation and test were not used for selection",
+            "minimum_development_trades":100,
+            "selected_candidate":({"id":selected[0],"parameters":selected[1]["parameters"],
+                                   "development":selected[1]["development"],
+                                   "validation":selected[1]["validation"],"test":selected[1]["test"]}
+                                  if selected else None),
+            "candidates":pooled}
+
+
 def otc_research_backtest():
     """Read-only research endpoint. Does not alter live scanner or existing strategy."""
     global DAILY_CALLS
@@ -1473,6 +1510,9 @@ def otc_research_backtest():
                     pair_result["strategy_comparison"] = compare_strategies(
                         c5_relevant, c1, item.get("payout")
                     )
+                    pair_result["liquidity_parameter_lab"] = compare_liquidity_parameter_lab(
+                        c5_relevant, c1, item.get("payout")
+                    )
                 if pair_result.get("error"):
                     excluded.append({"symbol": symbol, "reason": pair_result["error"],
                         "candles_1m": pair_result.get("candles_1m"), "candles_5m": pair_result.get("candles_5m")})
@@ -1495,6 +1535,7 @@ def otc_research_backtest():
                 aggregate.setdefault(expiry_name, {})[mode] = counts
 
         strategy_aggregate = _aggregate_strategy_results(included)
+        liquidity_parameter_lab = _aggregate_liquidity_parameter_lab(included)
 
         result = {
             "ok": True, "market": "QUOTEX OTC", "strategy": "Frozen Version 1: 5m context + closed 1m confirmation",
@@ -1502,7 +1543,8 @@ def otc_research_backtest():
             "symbols_listed_otc": sum(1 for r in rows if isinstance(r, dict) and r.get("isOtc") is True),
             "eligible_symbols": len(eligible), "included_pairs": len(included), "excluded_pairs": excluded,
             "unsupported_symbols": skipped, "aggregate": aggregate,
-            "strategy_comparison_aggregate": strategy_aggregate, "pairs": included,
+            "strategy_comparison_aggregate": strategy_aggregate,
+            "liquidity_parameter_lab": liquidity_parameter_lab, "pairs": included,
             "api_requests_used_this_run": DAILY_CALLS, "daily_api_budget": DAILY_BUDGET,
             "cache_ttl_seconds": OTC_RESEARCH_CACHE_TTL,
             "important_note": "Historical candle-close results are an approximation of Quotex settlement. Payout-adjusted estimates use the provider's listed payout and are not guarantees."

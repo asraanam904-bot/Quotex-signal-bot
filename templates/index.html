@@ -610,6 +610,19 @@ async function runOtcResearch(){
       });
       reportHtml+="</div>";
     });
+    const lab=d.liquidity_parameter_lab||{};
+    const chosen=lab.selected_candidate;
+    reportHtml+="<div style='padding:12px 0'><b>Liquidity parameter lab · 5m expiry</b>";
+    if(chosen){
+      const p=chosen.parameters, v=chosen.validation, t=chosen.test, dev=chosen.development;
+      reportHtml+="<br>Selected on development only: lookback "+p.lookback+", min body "+p.min_body_ratio+", sweep depth "+p.min_sweep_range_fraction;
+      reportHtml+="<br>Development: "+dev.trades+" trades · "+dev.win_rate_ex_ties_percent+"% · net/stake "+dev.estimated_net_return_per_unit_stake;
+      reportHtml+="<br>Validation: "+v.trades+" trades · "+v.win_rate_ex_ties_percent+"% · net/stake "+v.estimated_net_return_per_unit_stake;
+      reportHtml+="<br>Untouched test: "+t.trades+" trades · "+t.win_rate_ex_ties_percent+"% · net/stake "+t.estimated_net_return_per_unit_stake;
+    }else{
+      reportHtml+="<br>No parameter set passed the minimum development sample (100 trades) with a known payout. No tuned candidate selected.";
+    }
+    reportHtml+="<br><small>"+(lab.selection_basis||"")+"</small></div>";
     report.innerHTML=reportHtml||"No strategy comparison data returned.";
     jsonOut.textContent=JSON.stringify(d,null,2);
   }catch(e){out.textContent="Connection error while checking OTC research.";}
