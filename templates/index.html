@@ -209,6 +209,8 @@ Waiting…
 Automatic pair scanning ON
 </div>
 
+<div id="dataError" class="pair" style="display:none;color:#ff9999;white-space:normal;overflow-wrap:anywhere;font-size:13px;margin-top:8px"></div>
+
 
 <div id="entry" class="entry">
 Entry: —
@@ -462,6 +464,18 @@ document.getElementById("pair").textContent =
 "Pairs scanned: "
 +
 (d.scanned_pairs || []).join(" • ");
+
+const dataErrorBox = document.getElementById("dataError");
+const scanErrors = d.pair_errors || d.errors || [];
+if(scanErrors.length){
+  dataErrorBox.style.display = "block";
+  dataErrorBox.textContent = "CANDLE DATA ERROR: " + scanErrors.map(function(item){
+    return (item.symbol || "Pair") + " — " + (item.error || "Unknown error");
+  }).join(" | ");
+}else{
+  dataErrorBox.style.display = "none";
+  dataErrorBox.textContent = "";
+}
 
 
 document.getElementById("entry").innerHTML =
