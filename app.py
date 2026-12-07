@@ -1,5 +1,5 @@
 from flask import Flask, jsonify, request, render_template
-import os, time, statistics, requests, secrets, threading
+import os, time, statistics, requests, secrets, threading, hmac
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
@@ -19,6 +19,7 @@ app.config.update(
 
 OTC_KEY = os.getenv("OTCHARTS_API_KEY", "").strip()
 TV_TOKEN = os.getenv("TV_WEBHOOK_TOKEN", "CHANGE_ME")
+LIVE_DATA_ACCESS_TOKEN = os.getenv("LIVE_DATA_ACCESS_TOKEN", "").strip()
 
 latest = {
     "signal": "NO TRADE",
@@ -995,6 +996,67 @@ def run_real_price_action_backtest(candles_5m, candles_1m):
         "max_consecutive_losses": max_consecutive_losses(trades), "trades": trades[-200:],
         "note": "Multi-strategy confluence replay; live Forex Factory news filter is not included in historical results. Candle-close approximation; spread/slippage/news not modeled."
     }
+
+
+@app.get("/api/assistant/live")
+def assistant_live_feed():
+    """Read-only, token-protected fresh Quotex real-market snapshot for the assistant."""
+    supplied = request.args.get("access_token", "")
+    if not LIVE_DATA_ACCESS_TOKEN or not hmac.compare_digest(supplied, LIVE_DATA_ACCESS_TOKEN):
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+
+    symbol = str(request.args.get("symbol", "")).strip().upper()
+    try:
+        symbols = get_open_quotex_live_symbols()
+        if symbol:
+            if symbol not in symbols:
+                return jsonify({"ok": False, "error": "Symbol is not currently open on Quotex real market", "symbol": symbol}), 400
+        else:
+            # Rotate one open instrument per minute, matching the dashboard scan model.
+            bucket = int(time.time() // 60)
+            symbol = symbols[bucket % len(symbols)]
+
+        candles_1m = fetch_market_candles(symbol, "1min", force_refresh=True, venue="quotex_live")
+        candles_5m = fetch_market_candles(symbol, "5min", force_refresh=True, venue="quotex_live")
+        news = check_news(symbol)
+        if news.get("blocked"):
+            signal, score, setup = "NO TRADE", 0, "Forex Factory news blackout"
+            reasons = [news.get("reason", "News blackout active")]
+        else:
+            signal, score, reasons = strategy_real_market_confluence(candles_5m, candles_1m)
+            setup = "Multi-strategy confluence" if signal in ("BUY", "SELL") else "Waiting for confirmation"
+            reasons = list(reasons or []) + ["Forex Factory high/medium impact news filter: CLEAR"]
+
+        captured = datetime.now(timezone.utc).isoformat()
+        payload = {
+            "ok": True,
+            "market": "QUOTEX REAL MARKET",
+            "venue": "quotex_live",
+            "symbol": symbol,
+            "captured_at_utc": captured,
+            "price": candles_1m[-1]["close"],
+            "intervals": ["1min", "5min"],
+            "candles_1m": candles_1m[-20:],
+            "candles_5m": candles_5m[-12:],
+            "signal": signal if signal in ("BUY", "SELL") else "NO TRADE",
+            "score": score,
+            "setup": setup,
+            "reasons": reasons,
+            "news": {"blocked": bool(news.get("blocked")), "reason": news.get("reason", "")},
+            "entry": "NEXT 1-MINUTE CANDLE",
+            "expiry": "5 MINUTES",
+            "execution": "MANUAL_QUOTEX_ONLY",
+            "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET}
+        }
+        response = jsonify(payload)
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        return response
+    except Exception as e:
+        response = jsonify({"ok": False, "error": str(e), "market": "QUOTEX REAL MARKET"})
+        response.status_code = 502
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
 
 @app.get("/api/news/status")
