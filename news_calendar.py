@@ -55,10 +55,13 @@ def refresh_calendar(force=False):
             if not isinstance(payload, list):
                 raise ValueError("Forex Factory weekly export returned an unexpected format")
             events = []
+            valid_rows = 0
             for item in payload:
                 if not isinstance(item, dict):
                     continue
                 event_time, all_day = _parse_event_time(item.get("date"))
+                if event_time is not None:
+                    valid_rows += 1
                 currency = str(item.get("country") or "").strip().upper()
                 impact = str(item.get("impact") or "").strip().title()
                 if not currency or impact not in ("High", "Medium") or event_time is None:
@@ -72,8 +75,8 @@ def refresh_calendar(force=False):
                     "forecast": str(item.get("forecast") or ""),
                     "previous": str(item.get("previous") or ""),
                 })
-            if not events:
-                raise ValueError("Forex Factory feed had no parseable high/medium impact events")
+            if not valid_rows:
+                raise ValueError("Forex Factory feed had no parseable scheduled events")
             _CACHE.update({"events": events, "fetched_at": now, "last_error": None})
         except Exception as exc:
             _CACHE["last_error"] = str(exc)
@@ -119,6 +122,14 @@ def check_news(symbol, now=None):
         now = now.replace(tzinfo=timezone.utc)
     now = now.astimezone(timezone.utc)
     currencies = _pair_currencies(symbol)
+    if not currencies:
+        return {
+            "blocked": True,
+            "status": "UNMAPPED SYMBOL",
+            "reason": "Cannot map this instrument to calendar currencies; refusing to bypass the news filter.",
+            "events": [],
+            "feed": info,
+        }
     matched = []
     for event in _CACHE["events"]:
         if event["currency"] not in currencies:
