@@ -1252,7 +1252,10 @@ def _research_replay_pair(candles_5m, candles_1m, symbol, payout):
             if row is None:
                 continue
             outcome = row["outcomes"][expiry_name]["outcome"]
-            trade = {"outcome": outcome, "setup": row["setup"], "split": row["split"]}
+            signal_dt = datetime.fromisoformat(row["signal_time_utc"])
+            hour = signal_dt.hour
+            session = "Asia" if 0 <= hour < 7 else ("London" if 7 <= hour < 13 else ("New York" if 13 <= hour < 21 else "Rollover"))
+            trade = {"outcome": outcome, "setup": row["setup"], "split": row["split"], "session": session}
             signal_trades.append(trade)
             expiry_index = index + (1 if expiry_name == "1m" else 5)
             # A new signal at the previous trade's expiry close can enter the next candle.
@@ -1266,10 +1269,17 @@ def _research_replay_pair(candles_5m, candles_1m, symbol, payout):
                 "signal_level": _research_trade_metrics([t for t in signal_trades if t["split"] == split_name], payout),
                 "one_active_trade_per_pair": _research_trade_metrics([t for t in executable_trades if t["split"] == split_name], payout)
             }
+        session_metrics = {}
+        for session_name in ("Asia", "London", "New York", "Rollover"):
+            session_metrics[session_name] = {
+                "signal_level": _research_trade_metrics([t for t in signal_trades if t["session"] == session_name], payout),
+                "one_active_trade_per_pair": _research_trade_metrics([t for t in executable_trades if t["session"] == session_name], payout)
+            }
         summaries[expiry_name] = {
             "signal_level": _research_trade_metrics(signal_trades, payout),
             "one_active_trade_per_pair": _research_trade_metrics(executable_trades, payout),
-            "chronological_splits": split_metrics
+            "chronological_splits": split_metrics,
+            "session_metrics_utc": session_metrics
         }
     return {
         "candles_1m": len(candles_1m), "candles_5m": len(candles_5m),
@@ -1353,6 +1363,34 @@ def get_otc_research_status():
             return jsonify({"ok": False, "error": "Research job not found; start a new run"}), 404
         return jsonify({"ok": True, "status": job["status"], "result": job.get("result")})
 
+
+
+
+def _aggregate_pair_session_report(included_pairs):
+    """Aggregate executable V1 pair and UTC session results for 5m expiry."""
+    pair_rows = []
+    session_rows = {name: [] for name in ("Asia", "London", "New York", "Rollover")}
+    for pair in included_pairs:
+        metric = pair.get("results", {}).get("5m", {}).get("one_active_trade_per_pair", {})
+        pair_rows.append({"symbol": pair.get("symbol"), **metric})
+        for name, modes in pair.get("results", {}).get("5m", {}).get("session_metrics_utc", {}).items():
+            if modes.get("one_active_trade_per_pair"):
+                session_rows.setdefault(name, []).append(modes["one_active_trade_per_pair"])
+
+    def combine(items):
+        wins=sum(int(x.get("wins",0) or 0) for x in items)
+        losses=sum(int(x.get("losses",0) or 0) for x in items)
+        ties=sum(int(x.get("ties",0) or 0) for x in items)
+        trades=sum(int(x.get("trades",0) or 0) for x in items)
+        decisive=wins+losses
+        return {"trades":trades,"wins":wins,"losses":losses,"ties":ties,
+                "win_rate_ex_ties_percent":round(100*wins/decisive,2) if decisive else None}
+    pair_rows.sort(key=lambda x: (x.get("win_rate_ex_ties_percent") is not None,
+                                  x.get("win_rate_ex_ties_percent") or -1,
+                                  x.get("trades",0)), reverse=True)
+    return {"expiry":"5m","execution_mode":"one_active_trade_per_pair",
+            "best_pairs":pair_rows[:10],"worst_pairs":list(reversed(pair_rows[-10:])),
+            "utc_sessions":{name:combine(rows) for name,rows in session_rows.items()}}
 
 
 def _aggregate_strategy_results(included_pairs):
@@ -1543,6 +1581,7 @@ def otc_research_backtest():
                 counts["win_rate_ex_ties_percent"] = round(counts["wins"] * 100.0 / decisive, 2) if decisive else None
                 aggregate.setdefault(expiry_name, {})[mode] = counts
 
+        pair_session_report = _aggregate_pair_session_report(included)
         strategy_aggregate = _aggregate_strategy_results(included)
         liquidity_parameter_lab = _aggregate_liquidity_parameter_lab(included)
 
@@ -1552,6 +1591,7 @@ def otc_research_backtest():
             "symbols_listed_otc": sum(1 for r in rows if isinstance(r, dict) and r.get("isOtc") is True),
             "eligible_symbols": len(eligible), "included_pairs": len(included), "excluded_pairs": excluded,
             "unsupported_symbols": skipped, "aggregate": aggregate,
+            "pair_session_report": pair_session_report,
             "strategy_comparison_aggregate": strategy_aggregate,
             "liquidity_parameter_lab": liquidity_parameter_lab, "pairs": included,
             "api_requests_used_this_run": DAILY_CALLS, "daily_api_budget": DAILY_BUDGET,
