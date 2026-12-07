@@ -1395,7 +1395,7 @@ def _aggregate_pair_session_report(included_pairs):
 
 def _aggregate_strategy_results(included_pairs):
     """Pool strategy outcomes across pairs, expiry, execution mode and walk-forward split."""
-    names = ("ema_trend_confirmation", "breakout_retest", "liquidity_sweep_reclaim")
+    names = ("ema_trend_confirmation", "breakout_retest", "liquidity_sweep_reclaim", "confluence_pullback_v1")
     expiries = ("1m", "5m")
     modes = ("signal_level", "one_active_trade_per_pair")
 
