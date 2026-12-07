@@ -887,6 +887,105 @@ def run_otc_backtest(candles_5m, candles_1m):
     }
 
 
+
+def fetch_real_history(symbol, interval, limit=5000):
+    """Fetch historical Quotex real-market candles for price-action replay."""
+    global DAILY_CALLS
+    symbol = str(symbol or "").strip().upper()
+    if not symbol:
+        raise ValueError("Choose a real-market symbol, e.g. EURUSD")
+    if not OTC_KEY:
+        raise RuntimeError("OTCHARTS_API_KEY is missing from Render Environment")
+    if not _refresh_allowed():
+        raise RuntimeError(_credit_safe_error())
+    response = requests.get(
+        "https://otcharts.com/v1/candles",
+        params={"venue": "quotex_live", "symbol": symbol,
+                "tf": str(interval_seconds(interval)), "limit": min(max(int(limit), 100), 5000)},
+        headers={"Authorization": f"Bearer {OTC_KEY}", "Accept": "application/json"},
+        timeout=30
+    )
+    DAILY_CALLS += 1
+    response.raise_for_status()
+    payload = response.json()
+    body = payload.get("data", payload) if isinstance(payload, dict) else {}
+    rows = body.get("candles", []) if isinstance(body, dict) else []
+    candles = parse_historical_candles(rows, interval)
+    if len(candles) < 80:
+        raise RuntimeError(f"Only {len(candles)} historical real-market {interval} candles received; at least 80 are required")
+    return candles, (body.get("gaps") or {}) if isinstance(body, dict) else {}
+
+
+def run_real_price_action_backtest(candles_5m, candles_1m):
+    trades = []
+    if len(candles_1m) < 80 or len(candles_5m) < 50:
+        raise RuntimeError("Insufficient real-market history for price-action replay")
+    five_pointer = 0
+    closed5 = []
+    start_ts, end_ts = candles_1m[0]["time"], candles_1m[-1]["time"]
+    span = max(1, end_ts-start_ts)
+    for i in range(49, len(candles_1m)-5):
+        decision_close = candles_1m[i]["time"] + 60
+        while five_pointer < len(candles_5m) and candles_5m[five_pointer]["time"] + 300 <= decision_close:
+            closed5.append(candles_5m[five_pointer])
+            five_pointer += 1
+        if len(closed5) < 50:
+            continue
+        if not all(candles_1m[j]["time"] == candles_1m[j-1]["time"]+60 for j in range(i+1,i+6)):
+            continue
+        direction, reasons = strategy_real_market_price_action(closed5[-60:], candles_1m[max(0,i-59):i+1])
+        if direction not in ("BUY","SELL"):
+            continue
+        entry_bar = candles_1m[i+1]
+        exit_bar = candles_1m[i+5]
+        entry, exit_price = entry_bar["open"], exit_bar["close"]
+        outcome = "TIE" if exit_price == entry else (
+            "WIN" if ((direction=="BUY" and exit_price>entry) or (direction=="SELL" and exit_price<entry)) else "LOSS")
+        position = (candles_1m[i]["time"]-start_ts)/span
+        split = "development" if position < .60 else ("validation" if position < .80 else "test")
+        trades.append({
+            "signal_time_utc": datetime.fromtimestamp(candles_1m[i]["time"],timezone.utc).isoformat(),
+            "direction":direction,"entry":entry,"exit":exit_price,"outcome":outcome,"split":split,
+            "setup":"5m swing structure + 1m liquidity sweep/reclaim + displacement"
+        })
+    def metrics(rows):
+        wins=sum(x["outcome"]=="WIN" for x in rows)
+        losses=sum(x["outcome"]=="LOSS" for x in rows)
+        ties=sum(x["outcome"]=="TIE" for x in rows)
+        decisive=wins+losses
+        return {"trades":len(rows),"wins":wins,"losses":losses,"ties":ties,
+                "win_rate_ex_ties_percent":round(100*wins/decisive,2) if decisive else None,
+                "estimated_net_per_unit_stake_at_92pct_payout":round(wins*.92-losses,4)}
+    return {
+        "total_trades":len(trades),
+        "overall":metrics(trades),
+        "splits":{name:metrics([x for x in trades if x["split"]==name]) for name in ("development","validation","test")},
+        "max_consecutive_losses":max_consecutive_losses(trades),
+        "trades":trades[-200:],
+        "note":"Historical candle-close approximation. Assumes 92% payout for illustrative net/stake only; replace with actual broker payout. Spread/slippage/news not modeled."
+    }
+
+
+@app.get("/api/backtest/real")
+def real_price_action_backtest():
+    symbol=request.args.get("symbol","EURUSD").strip().upper()
+    try:
+        limit=min(max(int(request.args.get("limit","5000")),100),5000)
+        candles1,gaps1=fetch_real_history(symbol,"1min",limit)
+        candles5,gaps5=fetch_real_history(symbol,"5min",limit)
+        result=run_real_price_action_backtest(candles5,candles1)
+        result.update({"ok":True,"market":"QUOTEX REAL MARKET","symbol":symbol,
+            "strategy":"5m HH/HL or LH/LL + 1m liquidity sweep/reclaim + displacement",
+            "expiry":"5 minutes (next 1m candle open to fifth 1m candle close)",
+            "candles":{"1min":len(candles1),"5min":len(candles5)},
+            "history_start_utc":datetime.fromtimestamp(candles1[0]["time"],timezone.utc).isoformat(),
+            "history_end_utc":datetime.fromtimestamp(candles1[-1]["time"],timezone.utc).isoformat(),
+            "provider_gaps":{"1min":gaps1,"5min":gaps5}})
+        return jsonify(result)
+    except (ValueError,RuntimeError,requests.RequestException) as e:
+        return jsonify({"ok":False,"error":str(e),"market":"QUOTEX REAL MARKET"}),502
+
+
 def max_consecutive_losses(trades):
     longest = current = 0
     for trade in trades:
