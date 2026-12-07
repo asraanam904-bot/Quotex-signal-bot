@@ -784,8 +784,14 @@ def scan():
             pair_status.append({"symbol": symbol, "signal": "DATA ERROR", "score": 0, "setup": "Unavailable", "reasons": [str(e)]})
     results.sort(key=lambda row: row.get("score", 0), reverse=True)
     top_result = results[:1]
-    message = ("No qualifying setup on this newly closed " + interval + " candle." if not top_result and not errors else "Fresh data unavailable or incomplete; no signal generated." if not top_result else "One strongest signal selected for the NEXT " + interval + " candle.")
-    response = {"market": market_label, "market_open": True, "otc": market == "otc", "interval": interval, "scanned_pairs": active_pairs, "active_pairs_this_scan": active_pairs, "signals": top_result, "all_signal_count": len(results), "pair_status": pair_status, "errors": errors, "count": len(top_result), "current_time_ist": india_time_string(), "timezone": "UTC+05:30", "display_limit": 1, "signal_basis": "LATEST FULLY CLOSED " + interval + " CANDLE", "entry": "NEXT 1-MINUTE CANDLE" if market == "otc" else "NEXT " + interval.upper() + " CANDLE", "expiry": "5 MINUTES" if market in ("otc", "real") else ("1 MINUTE" if interval == "1min" else "5 MINUTES"), "analysis_timeframe": "5min" if market == "otc" else interval, "one_signal_per_closed_candle": True, "candle_bucket": candle_bucket, "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET}, "message": message}
+    if top_result:
+        message = "One strongest signal selected for the NEXT " + interval + " candle."
+    elif errors:
+        detail = "; ".join(str(item.get("symbol", "Pair")) + ": " + str(item.get("error", "Unknown data error")) for item in errors)
+        message = "Market data error — " + detail
+    else:
+        message = "No qualifying setup on this newly closed " + interval + " candle."
+    response = {"market": market_label, "market_open": True, "otc": market == "otc", "interval": interval, "scanned_pairs": active_pairs, "active_pairs_this_scan": active_pairs, "signals": top_result, "all_signal_count": len(results), "pair_status": pair_status, "errors": errors, "pair_errors": errors, "count": len(top_result), "current_time_ist": india_time_string(), "timezone": "UTC+05:30", "display_limit": 1, "signal_basis": "LATEST FULLY CLOSED " + interval + " CANDLE", "entry": "NEXT 1-MINUTE CANDLE" if market == "otc" else "NEXT " + interval.upper() + " CANDLE", "expiry": "5 MINUTES" if market in ("otc", "real") else ("1 MINUTE" if interval == "1min" else "5 MINUTES"), "analysis_timeframe": "5min" if market == "otc" else interval, "one_signal_per_closed_candle": True, "candle_bucket": candle_bucket, "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET}, "message": message}
     SCAN_RESULT_CACHE[cache_key] = response
     if len(SCAN_RESULT_CACHE) > 100:
         for old_key in sorted(SCAN_RESULT_CACHE, key=lambda k: k[-1])[:-50]: SCAN_RESULT_CACHE.pop(old_key, None)
