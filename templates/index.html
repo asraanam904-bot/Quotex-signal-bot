@@ -231,6 +231,13 @@ Expiry: —
   <div id="levelsStamp" class="pair"></div>
 </div>
 
+
+<div class="card" id="levelsChartCard">
+ <div style="font-weight:800;margin-bottom:8px">📊 Auto-marked 5m Chart</div>
+ <div class="warn" id="levelsChartStatus">Chart will appear after a successful REAL MARKET scan.</div>
+ <div id="levelsChart" style="width:100%;overflow:hidden;margin-top:8px"></div>
+ <div class="warn" style="margin-top:8px">🟦 Support · 🟥 Resistance · 🟪 Stronger level · Candles: 5m closed data</div>
+</div>
 <div class="card">
 
 <div id="nextScan" class="next">
@@ -433,6 +440,39 @@ async function updateNewsStatus(){
 function fmtLevel(value, digits){
  return Number(value).toFixed(Math.min(Math.max(digits, 2), 6));
 }
+
+function renderLevelsChart(pair, levels){
+ const host=document.getElementById("levelsChart");
+ const status=document.getElementById("levelsChartStatus");
+ const bars=(pair&&pair.candles_5m||[]).slice(-24);
+ if(bars.length<5){status.textContent="Not enough 5m candles to draw chart.";host.innerHTML="";return;}
+ const width=Math.max(320,host.clientWidth||320), height=260;
+ const pad={l:8,r:8,t:18,b:24}, plotW=width-pad.l-pad.r, plotH=height-pad.t-pad.b;
+ const vals=bars.flatMap(x=>[Number(x.high),Number(x.low)]);
+ const min=Math.min(...vals), max=Math.max(...vals), span=Math.max(max-min,Math.abs(max)*0.00001);
+ const y=v=>pad.t+(max-v)/span*plotH;
+ const step=plotW/bars.length, bodyW=Math.max(4,step*0.56);
+ let svg='<svg viewBox="0 0 '+width+' '+height+'" width="100%" role="img" aria-label="Five minute candlestick chart with automatic support and resistance levels">';
+ for(let i=0;i<bars.length;i++){
+  const b=bars[i], x=pad.l+i*step+step/2, o=Number(b.open), cl=Number(b.close), hi=Number(b.high), lo=Number(b.low);
+  const up=cl>=o, color=up?"#20d68a":"#ff5364", top=y(Math.max(o,cl)), bottom=y(Math.min(o,cl));
+  svg+='<line x1="'+x+'" y1="'+y(hi)+'" x2="'+x+'" y2="'+y(lo)+'" stroke="'+color+'" stroke-width="1.5"/>';
+  svg+='<rect x="'+(x-bodyW/2)+'" y="'+top+'" width="'+bodyW+'" height="'+Math.max(2,bottom-top)+'" rx="1" fill="'+color+'"/>';
+ }
+ function line(value,color,label,dash){
+  const yy=y(value);
+  svg+='<line x1="'+pad.l+'" y1="'+yy+'" x2="'+(width-pad.r)+'" y2="'+yy+'" stroke="'+color+'" stroke-width="1.6" stroke-dasharray="'+(dash||"5 4")+'"/>';
+  svg+='<rect x="'+(pad.l+3)+'" y="'+Math.max(3,yy-17)+'" width="'+Math.min(150,label.length*6.2+12)+'" height="16" rx="4" fill="#0b1220" opacity=".9"/>';
+  svg+='<text x="'+(pad.l+8)+'" y="'+Math.max(14,yy-5)+'" fill="'+color+'" font-size="10" font-weight="700">'+label+'</text>';
+ }
+ line((levels.supportLow+levels.supportHigh)/2,"#38d9ef","SUPPORT");
+ line((levels.resistanceLow+levels.resistanceHigh)/2,"#ff6878","RESISTANCE");
+ if(levels.stronger!==null) line(levels.stronger,"#c084fc","STRONGER","3 4");
+ svg+='<text x="'+pad.l+'" y="'+(height-5)+'" fill="#91a0bb" font-size="10">Older</text><text x="'+(width-pad.r-34)+'" y="'+(height-5)+'" fill="#91a0bb" font-size="10">Latest</text></svg>';
+ host.innerHTML=svg;
+ status.textContent=pair.symbol+" · 5m candles · "+bars.length+" bars · levels refresh on each successful scan";
+}
+
 function calculateAndRenderLevels(pair){
  const status=document.getElementById("levelsStatus");
  const one=(pair&&pair.candles_1m)||[];
@@ -480,6 +520,11 @@ function calculateAndRenderLevels(pair){
  document.getElementById("levelsEntry").innerHTML="🔴 "+sellText+"<br>🟢 "+buyText+"<br><b class='wait'>"+nowText+"</b>";
  status.textContent="Calculated from recent 5m swing levels and latest closed 1m candles. Zones are estimates, not guaranteed turning points.";
  document.getElementById("levelsStamp").textContent=pair.symbol+" · Captured "+new Date(pair.captured_at_utc).toLocaleString("en-IN");
+ renderLevelsChart(pair,{
+  supportLow:support-tolerance/2,supportHigh:support+tolerance/2,
+  resistanceLow:resistance-tolerance/2,resistanceHigh:resistance+tolerance/2,
+  stronger:strongerResistance!==null?strongerResistance:strongerSupport
+ });
 }
 
 /* MAIN SCAN */
@@ -514,7 +559,7 @@ await r.json();
 if(selectedMarket==="real" && d.live_snapshot && d.live_snapshot.pairs && d.live_snapshot.pairs.length){
   calculateAndRenderLevels(d.live_snapshot.pairs[d.live_snapshot.pairs.length-1]);
 }
-if(selectedMarket==="otc"){document.getElementById("levelsStatus").textContent="Important levels are currently calculated for REAL MARKET scans only. Switch to REAL MARKET.";document.getElementById("levelsStamp").textContent="";}
+if(selectedMarket==="otc"){document.getElementById("levelsStatus").textContent="Important levels are currently calculated for REAL MARKET scans only. Switch to REAL MARKET.";document.getElementById("levelsStamp").textContent="";}document.getElementById("levelsChart").innerHTML="";document.getElementById("levelsChartStatus").textContent="Chart is available for REAL MARKET scans.";
 if(d.live_snapshot){
   document.getElementById("liveSnapshotJson").textContent = JSON.stringify(d.live_snapshot, null, 2);
   document.getElementById("liveSnapshotStatus").textContent =
