@@ -270,70 +270,79 @@ def compare_strategies(candles_5m, candles_1m, payout=None):
     return output
 
 
-def strategy_real_market_confluence(c5, c1):
-    """Real-FX trend continuation: 5m EMA stack + 1m pullback/reclaim/break confirmation."""
-    if len(c5) < 80 or len(c1) < 60:
-        return None, ["Need at least 80 closed 5m and 60 closed 1m candles"]
+def strategy_real_market_price_action(c5, c1):
+    """Indicator-free real FX setup: 5m market structure + 1m sweep/reclaim + displacement."""
+    if len(c5) < 50 or len(c1) < 50:
+        return None, ["Need at least 50 fully closed candles on 5m and 1m"]
 
-    c5close = [float(x["close"]) for x in c5]
-    e20, e50 = _ema(c5close, 20), _ema(c5close, 50)
-    e20_prev, e50_prev = _ema(c5close[:-3], 20), _ema(c5close[:-3], 50)
-    if None in (e20, e50, e20_prev, e50_prev):
-        return None, ["Insufficient 5m trend history"]
+    def swings(rows, left=2, right=2):
+        highs, lows = [], []
+        for i in range(left, len(rows)-right):
+            hi = float(rows[i]["high"])
+            lo = float(rows[i]["low"])
+            if all(hi > float(rows[j]["high"]) for j in range(i-left, i)) and all(hi >= float(rows[j]["high"]) for j in range(i+1, i+right+1)):
+                highs.append((i, hi))
+            if all(lo < float(rows[j]["low"]) for j in range(i-left, i)) and all(lo <= float(rows[j]["low"]) for j in range(i+1, i+right+1)):
+                lows.append((i, lo))
+        return highs, lows
 
-    if e20 > e50 and e20 > e20_prev and e50 >= e50_prev:
+    # Higher highs + higher lows or lower highs + lower lows establish directional structure.
+    sh, sl = swings(c5[-45:])
+    if len(sh) < 2 or len(sl) < 2:
+        return None, ["5m swing structure not clear"]
+    hh = sh[-1][1] > sh[-2][1]
+    hl = sl[-1][1] > sl[-2][1]
+    lh = sh[-1][1] < sh[-2][1]
+    ll = sl[-1][1] < sl[-2][1]
+    if hh and hl:
         bias = "BUY"
-    elif e20 < e50 and e20 < e20_prev and e50 <= e50_prev:
+    elif lh and ll:
         bias = "SELL"
     else:
-        return None, ["5m EMA20/50 trend and slope are not aligned"]
+        return None, ["5m market structure is mixed/ranging; wait for HH-HL or LH-LL"]
 
-    closes = [float(x["close"]) for x in c1]
-    e9, e20_1m = _ema(closes, 9), _ema(closes, 20)
-    e9_prev = _ema(closes[:-2], 9)
-    if None in (e9, e20_1m, e9_prev):
-        return None, ["Insufficient 1m confirmation history"]
-
-    last, prev = c1[-1], c1[-2]
+    # 1m swing levels are built from candles preceding the latest closed candle.
+    recent = c1[-32:-1]
+    h1, l1 = swings(recent)
+    if len(h1) < 1 or len(l1) < 1:
+        return None, ["1m liquidity reference levels not established"]
+    last = c1[-1]
+    prev = c1[-2]
     o, h, l, close = (float(last[k]) for k in ("open", "high", "low", "close"))
     po, ph, pl, pc = (float(prev[k]) for k in ("open", "high", "low", "close"))
-    candle_range = h - l
-    if candle_range <= 0:
+    rng = h-l
+    if rng <= 0:
         return None, ["Invalid 1m candle range"]
+    avg_rng = sum(float(x["high"])-float(x["low"]) for x in c1[-15:-1]) / 14
+    if avg_rng <= 0 or rng < avg_rng*0.65 or rng > avg_rng*2.5:
+        return None, ["1m candle range outside volatility filter"]
+    body = abs(close-o)/rng
+    if body < 0.58:
+        return None, ["Confirmation candle has insufficient body displacement"]
 
-    recent_ranges = [float(x["high"]) - float(x["low"]) for x in c1[-15:-1]]
-    avg_range = mean(recent_ranges) if recent_ranges else 0
-    if avg_range <= 0 or candle_range < avg_range * 0.65 or candle_range > avg_range * 2.2:
-        return None, ["1m volatility filter: candle range is too small or abnormally large"]
-
-    body_ratio = abs(close - o) / candle_range
-    if body_ratio < 0.60:
-        return None, ["1m confirmation candle lacks displacement"]
-
-    # Pullback must touch the EMA9/EMA20 zone and close back through EMA9.
+    last_swing_low = l1[-1][1]
+    last_swing_high = h1[-1][1]
     if bias == "BUY":
-        pullback = l <= max(e9, e20_1m) and l >= min(e9, e20_1m) - avg_range * 0.45
-        reclaim = close > e9 and close > o and close > ph and close >= h - candle_range * 0.20
-        momentum = e9 > e20_1m and e9 > e9_prev
-        rsi = _rsi14(closes)
-        rsi_ok = rsi is not None and 50 <= rsi <= 68
+        sweep_reclaim = l < last_swing_low and close > last_swing_low and close > o
+        displacement = close > ph and close >= h-rng*0.25
     else:
-        pullback = h >= min(e9, e20_1m) and h <= max(e9, e20_1m) + avg_range * 0.45
-        reclaim = close < e9 and close < o and close < pl and close <= l + candle_range * 0.20
-        momentum = e9 < e20_1m and e9 < e9_prev
-        rsi = _rsi14(closes)
-        rsi_ok = rsi is not None and 32 <= rsi <= 50
+        sweep_reclaim = h > last_swing_high and close < last_swing_high and close < o
+        displacement = close < pl and close <= l+rng*0.25
 
-    if not (pullback and reclaim and momentum and rsi_ok):
+    # Reject a huge candle/gap chase; require the sweep and strong close on the same completed bar.
+    gap = abs(o-pc)
+    if gap > avg_rng*1.25:
+        return None, ["Opening gap too large; avoid chasing"]
+    if not (sweep_reclaim and displacement):
         return None, [
-            "Waiting for 1m EMA pullback, strong reclaim and prior-candle break",
-            "RSI momentum band must agree with the 5m trend",
-            f"RSI14: {rsi:.1f}" if rsi is not None else "RSI14 unavailable"
+            f"5m structure bias: {bias}",
+            "Waiting for 1m liquidity sweep beyond prior swing and close back inside",
+            "Strong displacement must break the previous candle extreme"
         ]
     return bias, [
-        "5m EMA20/50 trend and slopes aligned",
-        "1m EMA9/20 pullback and reclaim confirmed",
-        "Strong 1m candle closed beyond previous candle extreme",
-        f"RSI14 confirmation: {rsi:.1f}",
-        "Real-market spread/news risk is not represented in candle-only history"
+        f"5m structure confirmed: {'higher highs + higher lows' if bias == 'BUY' else 'lower highs + lower lows'}",
+        f"1m liquidity sweep and reclaim of swing level {last_swing_low if bias == 'BUY' else last_swing_high:.6g}",
+        "1m displacement candle closed beyond previous candle extreme",
+        "Indicator-free price action; fully closed candles only",
+        "Spread, slippage and scheduled news are not measured by candle-only signals"
     ]

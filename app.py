@@ -3,7 +3,7 @@ import os, time, statistics, requests, secrets, threading
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
-from research_strategies import compare_strategies, compare_liquidity_parameter_lab, strategy_confluence_pullback, strategy_real_market_confluence
+from research_strategies import compare_strategies, compare_liquidity_parameter_lab, strategy_confluence_pullback, strategy_real_market_price_action
 
 load_dotenv()
 app = Flask(__name__)
@@ -750,16 +750,16 @@ def scan():
                 expiry_text = "5 MINUTES"
                 reasons += ["OTC strict mode: closed 5m context + closed 1m entry; weaker setups disabled"]
             else:
-                # Real FX: strict multi-timeframe trend/pullback confirmation.
-                # No loose fallback signal; insufficient or conflicting evidence => NO TRADE.
+                # Real FX price-action engine: 5m swing structure + 1m liquidity sweep/reclaim.
+                # Indicator-free; only fully closed candles are evaluated.
                 candles_5m = fetch_market_candles(symbol, "5min", force_refresh=True, venue="quotex_live")
                 candles_1m = fetch_market_candles(symbol, "1min", force_refresh=True, venue="quotex_live")
-                direction, reasons = strategy_real_market_confluence(candles_5m, candles_1m)
+                direction, reasons = strategy_real_market_price_action(candles_5m, candles_1m)
                 if direction in ("BUY", "SELL"):
                     signal, score = direction, 85
-                    setup = "Real FX A-grade trend + pullback/reclaim"
+                    setup = "Real FX price action: structure + liquidity sweep/reclaim"
                 else:
-                    signal, score, setup = "NO TRADE", 0, "Waiting for real-FX confluence"
+                    signal, score, setup = "NO TRADE", 0, "Waiting for price-action confirmation"
                 price = candles_1m[-1]["close"]
                 signal_interval = "1min"
                 entry_text = "NEXT 1-MINUTE CANDLE"
