@@ -227,6 +227,14 @@ Expiry: —
 
 </div>
 
+<div class="card">
+  <div style="font-weight:800;margin-bottom:6px">📰 Forex Factory News Monitor</div>
+  <div id="newsStatus" class="warn">Checking economic calendar…</div>
+  <div id="newsEvents" class="warn" style="margin-top:8px"></div>
+</div>
+
+
+
 
 <div class="card">
 
@@ -365,6 +373,29 @@ label(tf)+
 
 }
 
+
+function escapeHtml(value){
+ return String(value).replace(/[&<>"']/g,function(ch){
+  return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch];
+ });
+}
+
+async function updateNewsStatus(){
+ const box=document.getElementById("newsStatus");
+ const events=document.getElementById("newsEvents");
+ try{
+  const response=await fetch("/api/news/status",{cache:"no-store"});
+  const data=await response.json();
+  const age=data.age_seconds===null?"never":Math.floor(data.age_seconds/60)+" min ago";
+  box.textContent=(data.ok?"FEED OK":"FEED STALE / UNAVAILABLE")+" · Updated: "+age+" · High/medium events loaded: "+data.events_loaded;
+  box.style.color=data.ok?"#7ee787":"#ff8c8c";
+  events.textContent=data.note+(data.last_error?" · Last error: "+data.last_error:"");
+ }catch(e){
+  box.textContent="News status unavailable — real-market signals are blocked if the server cannot verify fresh news.";
+  box.style.color="#ff8c8c";
+  events.textContent="";
+ }
+}
 
 /* MAIN SCAN */
 
@@ -694,6 +725,8 @@ document.getElementById("tf").disabled=true;
 run();
 
 updateCountdown();
+updateNewsStatus();
+setInterval(updateNewsStatus, 5 * 60 * 1000);
 
 
 /* AUTO SCAN */
