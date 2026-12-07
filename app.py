@@ -1354,6 +1354,50 @@ def get_otc_research_status():
         return jsonify({"ok": True, "status": job["status"], "result": job.get("result")})
 
 
+
+def _aggregate_strategy_results(included_pairs):
+    """Pool strategy outcomes across pairs, expiry, execution mode and walk-forward split."""
+    names = ("ema_trend_confirmation", "breakout_retest", "liquidity_sweep_reclaim")
+    expiries = ("1m", "5m")
+    modes = ("signal_level", "one_active_trade_per_pair")
+
+    def combine(metrics_list):
+        keys = ("trades", "wins", "losses", "ties")
+        totals = {key: sum(int(m.get(key, 0) or 0) for m in metrics_list) for key in keys}
+        decisive = totals["wins"] + totals["losses"]
+        totals["win_rate_ex_ties_percent"] = round(100 * totals["wins"] / decisive, 2) if decisive else None
+        totals["max_pair_consecutive_losses"] = max(
+            (int(m.get("max_consecutive_losses", 0) or 0) for m in metrics_list), default=0
+        )
+        totals["pairs_with_trades"] = sum(1 for m in metrics_list if int(m.get("trades", 0) or 0) > 0)
+        return totals
+
+    output = {}
+    for name in names:
+        output[name] = {}
+        for expiry in expiries:
+            output[name][expiry] = {}
+            for mode in modes:
+                overall = []
+                for pair in included_pairs:
+                    comparison = pair.get("strategy_comparison", {}).get(name, {})
+                    metric = comparison.get(expiry, {}).get(mode)
+                    if metric:
+                        overall.append(metric)
+                output[name][expiry][mode] = combine(overall)
+                output[name][expiry]["chronological_splits"] = {}
+                for split in ("development", "validation", "test"):
+                    split_metrics = []
+                    for pair in included_pairs:
+                        comparison = pair.get("strategy_comparison", {}).get(name, {})
+                        metric = comparison.get(expiry, {}).get(mode, {}).get("splits", {}).get(split)
+                        if metric:
+                            split_metrics.append(metric)
+                    output[name][expiry]["chronological_splits"].setdefault(split, {})
+                    output[name][expiry]["chronological_splits"][split][mode] = combine(split_metrics)
+    return output
+
+
 def otc_research_backtest():
     """Read-only research endpoint. Does not alter live scanner or existing strategy."""
     global DAILY_CALLS
@@ -1450,12 +1494,14 @@ def otc_research_backtest():
                 counts["win_rate_ex_ties_percent"] = round(counts["wins"] * 100.0 / decisive, 2) if decisive else None
                 aggregate.setdefault(expiry_name, {})[mode] = counts
 
+        strategy_aggregate = _aggregate_strategy_results(included)
+
         result = {
             "ok": True, "market": "QUOTEX OTC", "strategy": "Frozen Version 1: 5m context + closed 1m confirmation",
             "expiry_definitions": {"1m": "Next 1m candle open to its close", "5m": "Next 1m candle open to the close of the fifth complete 1m candle"},
             "symbols_listed_otc": sum(1 for r in rows if isinstance(r, dict) and r.get("isOtc") is True),
             "eligible_symbols": len(eligible), "included_pairs": len(included), "excluded_pairs": excluded,
-            "unsupported_symbols": skipped, "aggregate": aggregate, "pairs": included,
+            "unsupported_symbols": skipped, "aggregate": aggregate,\n            "strategy_comparison_aggregate": strategy_aggregate, "pairs": included,
             "api_requests_used_this_run": DAILY_CALLS, "daily_api_budget": DAILY_BUDGET,
             "cache_ttl_seconds": OTC_RESEARCH_CACHE_TTL,
             "important_note": "Historical candle-close results are an approximation of Quotex settlement. Payout-adjusted estimates use the provider's listed payout and are not guarantees."
