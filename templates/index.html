@@ -253,6 +253,12 @@ Expiry: —
   <details style="margin-top:10px"><summary style="cursor:pointer;color:#b9c7df">Full research JSON</summary><pre id="researchJson" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;font-size:11px;color:#dbe3f5"></pre></details>
 </div>
 
+<div class="card">
+  <div style="font-weight:800;margin-bottom:8px">📊 Strategy Comparison — All Pairs</div>
+  <div class="sub">Pooled EMA, Breakout-Retest and Liquidity Sweep results across all included OTC pairs. Check validation and test sample sizes before interpreting accuracy.</div>
+  <div id="strategyAggregate" class="warn" style="margin-top:10px">Run All-Pairs Research to populate this report.</div>
+</div>
+
 <div class="card warn">
 
 ⚠️ This is a decision-aid signal engine, not a guarantee.
@@ -587,6 +593,24 @@ async function runOtcResearch(){
     ["1m","5m"].forEach(function(tf){html+="<br><br><b>"+tf+" expiry — one active trade per pair</b><br>"+metric(a[tf]&&a[tf].one_active_trade_per_pair);html+="<br><b>"+tf+" expiry — all signals</b><br>"+metric(a[tf]&&a[tf].signal_level);});
     html+="<br><br><small>API requests used: "+d.api_requests_used_this_run+" / "+d.daily_api_budget+"<br>"+(d.important_note||"")+"</small>";
     out.innerHTML=html;
+    const report=document.getElementById("strategyAggregate");
+    const strategies=d.strategy_comparison_aggregate||{};
+    const names={ema_trend_confirmation:"EMA Trend Confirmation",breakout_retest:"Breakout + Retest",liquidity_sweep_reclaim:"Liquidity Sweep + Reclaim"};
+    let reportHtml="";
+    Object.keys(names).forEach(function(key){
+      const s=strategies[key]||{};
+      reportHtml+="<div style='padding:10px 0;border-bottom:1px solid #26344d'><b>"+names[key]+"</b>";
+      ["1m","5m"].forEach(function(tf){
+        const m=s[tf]&&s[tf].one_active_trade_per_pair;
+        reportHtml+="<br><br><b>"+tf+" expiry · executable</b><br>"+(m?(m.trades+" trades · "+m.wins+"W / "+m.losses+"L / "+m.ties+"T · "+(m.win_rate_ex_ties_percent===null?"n/a":m.win_rate_ex_ties_percent+"%")+" · max losing streak per pair "+m.max_pair_consecutive_losses):"No data");
+        ["validation","test"].forEach(function(split){
+          const q=s[tf]&&s[tf].chronological_splits&&s[tf].chronological_splits[split]&&s[tf].chronological_splits[split].one_active_trade_per_pair;
+          reportHtml+="<br>"+split+": "+(q?(q.trades+" trades · "+(q.win_rate_ex_ties_percent===null?"n/a":q.win_rate_ex_ties_percent+"%")+" · "+q.wins+"W/"+q.losses+"L/"+q.ties+"T"):"No data");
+        });
+      });
+      reportHtml+="</div>";
+    });
+    report.innerHTML=reportHtml||"No strategy comparison data returned.";
     jsonOut.textContent=JSON.stringify(d,null,2);
   }catch(e){out.textContent="Connection error while checking OTC research.";}
   finally{tokenInput.value="";button.disabled=false;button.textContent="RUN ALL-PAIRS RESEARCH";}
