@@ -1390,7 +1390,7 @@ def _aggregate_strategy_results(included_pairs):
                     split_metrics = []
                     for pair in included_pairs:
                         comparison = pair.get("strategy_comparison", {}).get(name, {})
-                        metric = comparison.get(expiry, {}).get("splits", {}).get(split)
+                        metric = comparison.get(expiry, {}).get("splits", {}).get(split, {}).get(mode)
                         if metric:
                             split_metrics.append(metric)
                     output[name][expiry]["chronological_splits"].setdefault(split, {})
