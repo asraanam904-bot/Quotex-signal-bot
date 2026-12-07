@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [research/otc-history-audit, research/strategy-lab-v1]
+    branches: [main, research/otc-history-audit, research/strategy-lab-v1, research/confluence-pullback-v1]
 
 jobs:
   syntax:
