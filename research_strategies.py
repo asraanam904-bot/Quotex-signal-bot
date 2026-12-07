@@ -85,10 +85,55 @@ def strategy_liquidity_sweep(c5, c1, lookback=20, min_body_ratio=0.0, min_sweep_
     return None
 
 
+
+def strategy_confluence_pullback(c5, c1):
+    """Trend-aligned pullback, reclaim and displacement; intended for 5m expiry."""
+    if len(c5) < 55 or len(c1) < 60:
+        return None
+    closes5 = [float(x["close"]) for x in c5]
+    e9, e21, e50 = _ema(closes5, 9), _ema(closes5, 21), _ema(closes5, 50)
+    e9_prev = _ema(closes5[:-3], 9)
+    if None in (e9, e21, e50, e9_prev):
+        return None
+    if e9 > e21 > e50 and e9 > e9_prev:
+        direction = "BUY"
+    elif e9 < e21 < e50 and e9 < e9_prev:
+        direction = "SELL"
+    else:
+        return None
+
+    closes = [float(x["close"]) for x in c1]
+    fast, mid = _ema(closes, 9), _ema(closes, 21)
+    fast_prev = _ema(closes[:-2], 9)
+    if None in (fast, mid, fast_prev):
+        return None
+    last = c1[-1]
+    o, h, l, close = (float(last[k]) for k in ("open", "high", "low", "close"))
+    candle_range = h - l
+    if candle_range <= 0:
+        return None
+    body_ratio = abs(close - o) / candle_range
+    ranges = [float(x["high"]) - float(x["low"]) for x in c1[-15:-1]]
+    avg_range = mean(ranges) if ranges else 0
+    if avg_range <= 0 or candle_range < avg_range * 0.85 or candle_range > avg_range * 2.5:
+        return None
+    # Pullback must test the fast/mid EMA zone, then close back through the fast EMA.
+    if direction == "BUY":
+        pullback = l <= max(fast, mid) and l >= mid - avg_range * 0.65
+        reclaim = close > fast and close > o and close >= h - candle_range * 0.25
+        aligned = fast > mid and fast > fast_prev
+    else:
+        pullback = h >= min(fast, mid) and h <= mid + avg_range * 0.65
+        reclaim = close < fast and close < o and close <= l + candle_range * 0.25
+        aligned = fast < mid and fast < fast_prev
+    return direction if pullback and reclaim and aligned and body_ratio >= 0.55 else None
+
+
 STRATEGIES = {
     "ema_trend_confirmation": strategy_ema_confirmation,
     "breakout_retest": strategy_breakout_retest,
     "liquidity_sweep_reclaim": strategy_liquidity_sweep,
+    "confluence_pullback_v1": strategy_confluence_pullback,
 }
 
 
@@ -207,13 +252,18 @@ def compare_strategies(candles_5m, candles_1m, payout=None):
             executable, busy_until = [], -1
             for x in rows:
                 if x["index"] >= busy_until:
-                    executable.append({"outcome": x[expiry]})
+                    executable.append({"outcome": x[expiry], "split": x["split"]})
                     busy_until = x["index"] + (1 if expiry == "1m" else 5)
             output[name][expiry] = {
                 "signal_level": metrics(signal_rows),
                 "one_active_trade_per_pair": metrics(executable),
                 "splits": {
-                    split: metrics([{"outcome": x[expiry]} for x in rows if x["split"] == split])
+                    split: {
+                        "signal_level": metrics([{"outcome": x[expiry]} for x in rows if x["split"] == split]),
+                        "one_active_trade_per_pair": metrics([
+                            {"outcome": x["outcome"]} for x in executable if x["split"] == split
+                        ])
+                    }
                     for split in ("development", "validation", "test")
                 }
             }
