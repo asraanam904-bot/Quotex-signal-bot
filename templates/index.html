@@ -254,7 +254,7 @@ Expiry: —
 
 <div class="card">
   <div style="font-weight:800;margin-bottom:8px">📈 Real Market Price-Action Backtest</div>
-  <div class="sub">Tests the deployed 5m swing-structure + 1m liquidity sweep/reclaim strategy on real-market historical candles.</div>
+  <div class="sub">Replays the same 2-of-4 strategy confluence on real-market candles. News blackout is live-only; historical news is not replayed.</div>
   <input id="realBtSymbol" value="EURUSD" aria-label="Real market symbol" style="margin-top:10px">
   <button onclick="runRealBacktest()" style="margin-top:10px;background:#2563eb">RUN REAL-MARKET BACKTEST</button>
   <div id="realBtResult" class="warn" style="margin-top:12px">Real-market backtest not run yet.</div>
@@ -280,7 +280,7 @@ Expiry: —
 
 ⚠️ This is a decision-aid signal engine, not a guarantee.
 No strategy can honestly guarantee a win rate.
-OTC signals use 5-minute trend/levels + 1-minute entry confirmation. Real-market analysis remains on its existing separate logic. Signals are manual decision aids only; no automatic trade execution.
+OTC signals use 5-minute trend/levels + 1-minute entry confirmation. Real-market signals require two strategy confirmations and a fresh Forex Factory news feed. Signals are manual decision aids only; no automatic trade execution.
 
 </div>
 
