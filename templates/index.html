@@ -387,7 +387,7 @@ async function updateNewsStatus(){
   const response=await fetch("/api/news/status",{cache:"no-store"});
   const data=await response.json();
   const age=data.age_seconds===null?"never":Math.floor(data.age_seconds/60)+" min ago";
-  box.textContent=(data.ok?"FEED OK":"FEED STALE / UNAVAILABLE")+" · Updated: "+age+" · High/medium events loaded: "+data.events_loaded;
+  box.textContent=(data.ok?"FEED OK":"FEED STALE / UNAVAILABLE")+" · Source: "+(data.source||"unknown")+" · Updated: "+age+" · High/medium events loaded: "+data.events_loaded;
   box.style.color=data.ok?"#7ee787":"#ff8c8c";
   events.textContent=data.note+(data.last_error?" · Last error: "+data.last_error:"");
  }catch(e){
