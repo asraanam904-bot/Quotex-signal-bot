@@ -1426,8 +1426,17 @@ def _aggregate_liquidity_parameter_lab(included_pairs):
               if val["development"]["trades"]>=100 and
               val["development"]["estimated_net_return_per_unit_stake"] is not None]
     selected=max(eligible,key=lambda x:x[1]["development"]["estimated_net_return_per_unit_stake"]) if eligible else None
-    return {"selection_basis":"Development split only; validation and test were not used for selection",
+    validation_minimum_trades = 30
+    validation_passed = bool(selected and
+        selected[1]["validation"]["trades"] >= validation_minimum_trades and
+        selected[1]["validation"]["estimated_net_return_per_unit_stake"] is not None and
+        selected[1]["validation"]["estimated_net_return_per_unit_stake"] > 0)
+    return {"selection_basis":"Development split only; validation and test were not used for parameter selection",
             "minimum_development_trades":100,
+            "validation_gate":{"minimum_trades":validation_minimum_trades,
+                               "requires_positive_validation_net_return":True,
+                               "passed":validation_passed},
+            "status":"VALIDATION_PASSED — research candidate only" if validation_passed else "REJECTED — validation gate failed",
             "selected_candidate":({"id":selected[0],"parameters":selected[1]["parameters"],
                                    "development":selected[1]["development"],
                                    "validation":selected[1]["validation"],"test":selected[1]["test"]}
