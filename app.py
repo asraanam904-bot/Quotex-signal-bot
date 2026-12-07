@@ -557,7 +557,7 @@ def completed_candles(values, interval):
                 else:
                     dt = dt.astimezone(timezone.utc)
             if dt + timedelta(seconds=sec) <= now:
-                completed.append({"open": f(item["open"]), "high": f(item["high"]),
+                completed.append({"time": int(dt.timestamp()), "open": f(item["open"]), "high": f(item["high"]),
                                   "low": f(item["low"]), "close": f(item["close"]), "_dt": dt})
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
@@ -566,6 +566,7 @@ def completed_candles(values, interval):
         return []
     if (now - completed[-1]["_dt"]).total_seconds() > max(sec * 3, 180):
         return []
+    # Keep the UTC candle-open timestamp for complete 15m aggregation.
     return [{k: v for k, v in row.items() if k != "_dt"} for row in completed]
 
 
