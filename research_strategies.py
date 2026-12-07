@@ -147,13 +147,18 @@ def compare_strategies(candles_5m, candles_1m, payout=None):
             executable, busy_until = [], -1
             for x in rows:
                 if x["index"] >= busy_until:
-                    executable.append({"outcome": x[expiry]})
+                    executable.append({"outcome": x[expiry], "split": x["split"]})
                     busy_until = x["index"] + (1 if expiry == "1m" else 5)
             output[name][expiry] = {
                 "signal_level": metrics(signal_rows),
                 "one_active_trade_per_pair": metrics(executable),
                 "splits": {
-                    split: metrics([{"outcome": x[expiry]} for x in rows if x["split"] == split])
+                    split: {
+                        "signal_level": metrics([{"outcome": x[expiry]} for x in rows if x["split"] == split]),
+                        "one_active_trade_per_pair": metrics([
+                            {"outcome": x["outcome"]} for x in executable if x["split"] == split
+                        ])
+                    }
                     for split in ("development", "validation", "test")
                 }
             }
