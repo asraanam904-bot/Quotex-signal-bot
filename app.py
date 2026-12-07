@@ -998,6 +998,56 @@ def run_real_price_action_backtest(candles_5m, candles_1m):
     }
 
 
+@app.get("/api/assistant/snapshot")
+def assistant_public_snapshot():
+    """Public read-only view of the most recent dashboard scan; never calls OTCharts."""
+    now = time.time()
+    candidates = [
+        (key, value) for key, value in SCAN_RESULT_CACHE.items()
+        if isinstance(key, tuple) and len(key) >= 3 and key[0] == "real"
+        and isinstance(value, dict) and isinstance(value.get("live_snapshot"), dict)
+        and value.get("live_snapshot", {}).get("pairs")
+    ]
+    if not candidates:
+        return jsonify({"ok": False, "status": "waiting", "error": "No cached real-market scan yet. Keep the bot dashboard open and wait for the next auto-scan."}), 503
+
+    key, scan = max(candidates, key=lambda item: item[0][-1])
+    age_seconds = max(0, now - float(key[-1]) * 60)
+    if age_seconds > 150:
+        return jsonify({"ok": False, "status": "stale", "age_seconds": round(age_seconds),
+                        "error": "Cached scan is older than 150 seconds. Keep the dashboard open for a fresh scan."}), 503
+
+    snapshot = scan["live_snapshot"]
+    pair = snapshot["pairs"][-1]
+    status = next((row for row in scan.get("pair_status", [])
+                   if row.get("symbol") == pair.get("symbol")), {})
+    payload = {
+        "ok": True,
+        "source": "cached_dashboard_scan",
+        "market": "QUOTEX REAL MARKET",
+        "venue": snapshot.get("venue", "quotex_live"),
+        "captured_at_utc": pair.get("captured_at_utc") or snapshot.get("captured_at_utc"),
+        "age_seconds": round(age_seconds, 1),
+        "symbol": pair.get("symbol"),
+        "price": pair.get("price"),
+        "intervals": snapshot.get("intervals", ["1min", "5min"]),
+        "candles_1m": pair.get("candles_1m", []),
+        "candles_5m": pair.get("candles_5m", []),
+        "signal": status.get("signal", "NO TRADE"),
+        "score": status.get("score", 0),
+        "setup": status.get("setup", "Waiting"),
+        "reasons": status.get("reasons", []),
+        "entry": scan.get("entry", "NEXT 1-MINUTE CANDLE"),
+        "expiry": scan.get("expiry", "5 MINUTES"),
+        "execution": "MANUAL_QUOTEX_ONLY",
+        "note": "Read-only cached scan. This endpoint does not call OTCharts or expose credentials."
+    }
+    response = jsonify(payload)
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    return response
+
+
 @app.get("/api/assistant/live")
 def assistant_live_feed():
     """Read-only, token-protected fresh Quotex real-market snapshot for the assistant."""
