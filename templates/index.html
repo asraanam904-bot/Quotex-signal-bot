@@ -245,6 +245,15 @@ Expiry: —
 </div>
 
 <div class="card">
+  <div style="font-weight:800;margin-bottom:8px">📈 Real Market Price-Action Backtest</div>
+  <div class="sub">Tests the deployed 5m swing-structure + 1m liquidity sweep/reclaim strategy on real-market historical candles.</div>
+  <input id="realBtSymbol" value="EURUSD" aria-label="Real market symbol" style="margin-top:10px">
+  <button onclick="runRealBacktest()" style="margin-top:10px;background:#2563eb">RUN REAL-MARKET BACKTEST</button>
+  <div id="realBtResult" class="warn" style="margin-top:12px">Real-market backtest not run yet.</div>
+  <details style="margin-top:10px"><summary style="cursor:pointer;color:#b9c3d8">Real-market backtest JSON</summary><pre id="realBtJson" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;font-size:11px;color:#dbe3f5"></pre></details>
+</div>
+
+<div class="card">
   <div style="font-weight:800;margin-bottom:8px">🧪 All-Pairs OTC Research Lab</div>
   <div class="sub">Run the protected historical audit across supported OTC pairs. Your research token is sent only in the request header and is not saved by this page.</div>
   <input id="researchToken" type="password" autocomplete="off" placeholder="Enter OTC research token" aria-label="Research token" style="margin-top:10px">
@@ -538,6 +547,29 @@ document.getElementById("score").textContent =
 }
 
 
+
+
+async function runRealBacktest(){
+ const symbol=document.getElementById("realBtSymbol").value.trim().toUpperCase();
+ const out=document.getElementById("realBtResult");
+ const raw=document.getElementById("realBtJson");
+ out.textContent="Running real-market price-action backtest…";
+ raw.textContent="";
+ try{
+  const response=await fetch("/api/backtest/real?symbol="+encodeURIComponent(symbol)+"&limit=5000",{cache:"no-store"});
+  const data=await response.json();
+  raw.textContent=JSON.stringify(data,null,2);
+  if(!response.ok||!data.ok){out.textContent="Backtest error: "+(data.error||response.status);return;}
+  const m=data.overall||{};
+  const splits=data.splits||{};
+  out.innerHTML="<b>"+data.symbol+"</b><br>"+data.total_trades+" trades · "+m.wins+"W / "+m.losses+"L / "+m.ties+"T · "+(m.win_rate_ex_ties_percent??"n/a")+"% overall"+
+   "<br>Development: "+splits.development.trades+" trades · "+(splits.development.win_rate_ex_ties_percent??"n/a")+"%"+
+   "<br>Validation: "+splits.validation.trades+" trades · "+(splits.validation.win_rate_ex_ties_percent??"n/a")+"%"+
+   "<br>Untouched test: "+splits.test.trades+" trades · "+(splits.test.win_rate_ex_ties_percent??"n/a")+"%"+
+   "<br>Max losing streak: "+data.max_consecutive_losses+
+   "<br><small>5m expiry · historical close approximation</small>";
+ }catch(e){out.textContent="Connection error while running real-market backtest.";}
+}
 
 async function runBacktest(){
   const symbol=document.getElementById("btSymbol").value.trim();
