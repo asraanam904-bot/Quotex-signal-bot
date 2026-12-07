@@ -268,3 +268,72 @@ def compare_strategies(candles_5m, candles_1m, payout=None):
                 }
             }
     return output
+
+
+def strategy_real_market_confluence(c5, c1):
+    """Real-FX trend continuation: 5m EMA stack + 1m pullback/reclaim/break confirmation."""
+    if len(c5) < 80 or len(c1) < 60:
+        return None, ["Need at least 80 closed 5m and 60 closed 1m candles"]
+
+    c5close = [float(x["close"]) for x in c5]
+    e20, e50 = _ema(c5close, 20), _ema(c5close, 50)
+    e20_prev, e50_prev = _ema(c5close[:-3], 20), _ema(c5close[:-3], 50)
+    if None in (e20, e50, e20_prev, e50_prev):
+        return None, ["Insufficient 5m trend history"]
+
+    if e20 > e50 and e20 > e20_prev and e50 >= e50_prev:
+        bias = "BUY"
+    elif e20 < e50 and e20 < e20_prev and e50 <= e50_prev:
+        bias = "SELL"
+    else:
+        return None, ["5m EMA20/50 trend and slope are not aligned"]
+
+    closes = [float(x["close"]) for x in c1]
+    e9, e20_1m = _ema(closes, 9), _ema(closes, 20)
+    e9_prev = _ema(closes[:-2], 9)
+    if None in (e9, e20_1m, e9_prev):
+        return None, ["Insufficient 1m confirmation history"]
+
+    last, prev = c1[-1], c1[-2]
+    o, h, l, close = (float(last[k]) for k in ("open", "high", "low", "close"))
+    po, ph, pl, pc = (float(prev[k]) for k in ("open", "high", "low", "close"))
+    candle_range = h - l
+    if candle_range <= 0:
+        return None, ["Invalid 1m candle range"]
+
+    recent_ranges = [float(x["high"]) - float(x["low"]) for x in c1[-15:-1]]
+    avg_range = mean(recent_ranges) if recent_ranges else 0
+    if avg_range <= 0 or candle_range < avg_range * 0.65 or candle_range > avg_range * 2.2:
+        return None, ["1m volatility filter: candle range is too small or abnormally large"]
+
+    body_ratio = abs(close - o) / candle_range
+    if body_ratio < 0.60:
+        return None, ["1m confirmation candle lacks displacement"]
+
+    # Pullback must touch the EMA9/EMA20 zone and close back through EMA9.
+    if bias == "BUY":
+        pullback = l <= max(e9, e20_1m) and l >= min(e9, e20_1m) - avg_range * 0.45
+        reclaim = close > e9 and close > o and close > ph and close >= h - candle_range * 0.20
+        momentum = e9 > e20_1m and e9 > e9_prev
+        rsi = _rsi14(closes)
+        rsi_ok = rsi is not None and 50 <= rsi <= 68
+    else:
+        pullback = h >= min(e9, e20_1m) and h <= max(e9, e20_1m) + avg_range * 0.45
+        reclaim = close < e9 and close < o and close < pl and close <= l + candle_range * 0.20
+        momentum = e9 < e20_1m and e9 < e9_prev
+        rsi = _rsi14(closes)
+        rsi_ok = rsi is not None and 32 <= rsi <= 50
+
+    if not (pullback and reclaim and momentum and rsi_ok):
+        return None, [
+            "Waiting for 1m EMA pullback, strong reclaim and prior-candle break",
+            "RSI momentum band must agree with the 5m trend",
+            f"RSI14: {rsi:.1f}" if rsi is not None else "RSI14 unavailable"
+        ]
+    return bias, [
+        "5m EMA20/50 trend and slopes aligned",
+        "1m EMA9/20 pullback and reclaim confirmed",
+        "Strong 1m candle closed beyond previous candle extreme",
+        f"RSI14 confirmation: {rsi:.1f}",
+        "Real-market spread/news risk is not represented in candle-only history"
+    ]
