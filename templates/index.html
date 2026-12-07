@@ -409,6 +409,9 @@ document.getElementById("tf").value;
 
 document.getElementById("score").textContent =
 "Scanning automatic pairs…";
+const dataErrorBox = document.getElementById("dataError");
+dataErrorBox.style.display = "none";
+dataErrorBox.textContent = "";
 
 
 try{
@@ -429,12 +432,13 @@ await r.json();
 
 if(d.error){
 
-document.getElementById("sig").textContent =
-"⚠️";
-
-document.getElementById("score").textContent =
-d.error;
-
+document.getElementById("sig").textContent = "⚠️";
+document.getElementById("score").textContent = d.message || d.error;
+const apiErrors = d.errors || [];
+dataErrorBox.style.display = "block";
+dataErrorBox.textContent = "SCAN ERROR: " + (apiErrors.length ? apiErrors.map(function(item){
+  return (item.symbol || "Market") + " — " + (item.error || "Unknown error");
+}).join(" | ") : d.error);
 return;
 
 }
@@ -465,8 +469,14 @@ document.getElementById("pair").textContent =
 +
 (d.scanned_pairs || []).join(" • ");
 
-const dataErrorBox = document.getElementById("dataError");
-const scanErrors = d.pair_errors || d.errors || [];
+const scanErrors = (d.pair_errors && d.pair_errors.length ? d.pair_errors : (d.errors || [])).concat(
+  (d.pair_status || []).filter(function(item){ return item.signal === "DATA ERROR"; })
+  .filter(function(item){
+    return !(d.pair_errors || []).some(function(err){ return err.symbol === item.symbol; });
+  }).map(function(item){
+    return {symbol:item.symbol, error:(item.reasons || []).join("; ") || item.setup || "Candle data unavailable"};
+  })
+);
 if(scanErrors.length){
   dataErrorBox.style.display = "block";
   dataErrorBox.textContent = "CANDLE DATA ERROR: " + scanErrors.map(function(item){
