@@ -80,13 +80,13 @@ def _sr_vote(c5, c1):
 
 
 def _trend_pullback_vote(c5, c1):
-    """15m EMA trend with 5m EMA20/50 pullback and 1m reclaim."""
+    """15m EMA9/21 trend with 5m EMA20/50 pullback and 1m reclaim."""
     c15 = _aggregate_15m(c5)
-    if len(c15) < 55 or len(c5) < 55 or len(c1) < 30:
+    if len(c15) < 25 or len(c5) < 55 or len(c1) < 30:
         return None, None
     c15close = [float(x["close"]) for x in c15]
-    e20, e50 = _ema(c15close, 20), _ema(c15close, 50)
-    e20prev = _ema(c15close[:-1], 20)
+    e20, e50 = _ema(c15close, 9), _ema(c15close, 21)
+    e20prev = _ema(c15close[:-1], 9)
     if e20 is None or e50 is None or e20prev is None:
         return None, None
     c5close = [float(x["close"]) for x in c5]
