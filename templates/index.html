@@ -499,9 +499,7 @@ s.symbol
 /* ENTRY + EXPIRY */
 
 document.getElementById("entry").innerHTML =
-selectedMarket === "otc"
-? "📊 Analysis: <b>5-MINUTE</b><br>👉 Entry: <b>NEXT 1-MINUTE CANDLE</b><br>⏰ Expiry: <b>1 MINUTE</b>"
-: "👉 Entry: <b>NEXT " + label(interval) + " CANDLE</b><br>⏰ Expiry: <b>" + expiry(interval) + "</b>";
+"📊 Analysis: <b>5-MINUTE STRUCTURE + 1-MINUTE CONFIRMATION</b><br>👉 Entry: <b>NEXT 1-MINUTE CANDLE</b><br>⏰ Expiry: <b>5 MINUTES</b>";
 
 }
 
@@ -567,7 +565,9 @@ async function runRealBacktest(){
    "<br>Validation: "+splits.validation.trades+" trades · "+(splits.validation.win_rate_ex_ties_percent??"n/a")+"%"+
    "<br>Untouched test: "+splits.test.trades+" trades · "+(splits.test.win_rate_ex_ties_percent??"n/a")+"%"+
    "<br>Max losing streak: "+data.max_consecutive_losses+
-   "<br><small>5m expiry · historical close approximation</small>";
+   "<br>History loaded: "+data.candles["1min"]+" × 1m + "+data.candles["5min"]+" × 5m candles"+
+   "<br>Period: "+data.history_start_utc+" → "+data.history_end_utc+
+   "<br><small>Entry: next 1m candle · expiry: 5m · historical close approximation. Validation/test trade counts are shown above; zero means insufficient qualifying setups in that split.</small>";
  }catch(e){out.textContent="Connection error while running real-market backtest.";}
 }
 
@@ -678,13 +678,15 @@ document
 .addEventListener(
 "change",
 function(){
-
-updateCountdown();
-
-run();
-
+ this.value="1min";
+ updateCountdown();
+ run();
 }
 );
+
+// Both OTC and real-market strategies use a 1m trigger candle.
+document.getElementById("tf").value="1min";
+document.getElementById("tf").disabled=true;
 
 
 /* START */
