@@ -4,6 +4,8 @@ from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from research_strategies import compare_strategies, compare_liquidity_parameter_lab, strategy_confluence_pullback, strategy_real_market_price_action
+from real_market_strategies import strategy_real_market_confluence
+from news_calendar import check_news, refresh_calendar, status as news_status
 
 load_dotenv()
 app = Flask(__name__)
@@ -749,16 +751,24 @@ def scan():
                 expiry_text = "5 MINUTES"
                 reasons += ["OTC strict mode: closed 5m context + closed 1m entry; weaker setups disabled"]
             else:
-                # Real FX price-action engine: 5m swing structure + 1m liquidity sweep/reclaim.
-                # Indicator-free; only fully closed candles are evaluated.
+                # Real FX multi-strategy engine with pair-specific Forex Factory news blackout.
                 candles_5m = fetch_market_candles(symbol, "5min", force_refresh=True, venue="quotex_live")
                 candles_1m = fetch_market_candles(symbol, "1min", force_refresh=True, venue="quotex_live")
-                direction, reasons = strategy_real_market_price_action(candles_5m, candles_1m)
-                if direction in ("BUY", "SELL"):
-                    signal, score = direction, 85
-                    setup = "Real FX price action: structure + liquidity sweep/reclaim"
+                news = check_news(symbol)
+                if news["blocked"]:
+                    direction, score = None, 0
+                    reasons = [news["reason"]] + [
+                        event["impact"] + " " + event["currency"] + ": " + event["title"] + " at " + event["time_utc"]
+                        for event in news["events"]
+                    ]
+                    signal, setup = "NO TRADE", "Forex Factory news blackout"
                 else:
-                    signal, score, setup = "NO TRADE", 0, "Waiting for price-action confirmation"
+                    direction, score, reasons = strategy_real_market_confluence(candles_5m, candles_1m)
+                    if direction in ("BUY", "SELL"):
+                        signal, setup = direction, "Multi-strategy confluence: S/R + trend pullback + breakout + EMA/RSI"
+                    else:
+                        signal, setup = "NO TRADE", "Waiting for 2-strategy confluence"
+                    reasons.append("Forex Factory high/medium impact news filter: CLEAR")
                 price = candles_1m[-1]["close"]
                 signal_interval = "1min"
                 entry_text = "NEXT 1-MINUTE CANDLE"
@@ -916,53 +926,62 @@ def fetch_real_history(symbol, interval, limit=5000):
 
 
 def run_real_price_action_backtest(candles_5m, candles_1m):
+    """Walk-forward replay of the live multi-strategy confluence engine."""
     trades = []
-    if len(candles_1m) < 80 or len(candles_5m) < 50:
-        raise RuntimeError("Insufficient real-market history for price-action replay")
+    if len(candles_1m) < 100 or len(candles_5m) < 60:
+        raise RuntimeError("Insufficient history for multi-strategy replay")
     five_pointer = 0
     closed5 = []
     start_ts, end_ts = candles_1m[0]["time"], candles_1m[-1]["time"]
-    span = max(1, end_ts-start_ts)
-    for i in range(49, len(candles_1m)-5):
+    span = max(1, end_ts - start_ts)
+    for i in range(59, len(candles_1m) - 5):
         decision_close = candles_1m[i]["time"] + 60
         while five_pointer < len(candles_5m) and candles_5m[five_pointer]["time"] + 300 <= decision_close:
             closed5.append(candles_5m[five_pointer])
             five_pointer += 1
-        if len(closed5) < 50:
+        if len(closed5) < 60:
             continue
-        if not all(candles_1m[j]["time"] == candles_1m[j-1]["time"]+60 for j in range(i+1,i+6)):
+        if not all(candles_1m[j]["time"] == candles_1m[j - 1]["time"] + 60 for j in range(i + 1, i + 6)):
             continue
-        direction, reasons = strategy_real_market_price_action(closed5[-60:], candles_1m[max(0,i-59):i+1])
-        if direction not in ("BUY","SELL"):
+        direction, score, reasons = strategy_real_market_confluence(
+            closed5[-180:], candles_1m[max(0, i - 119):i + 1]
+        )
+        if direction not in ("BUY", "SELL"):
             continue
-        entry_bar = candles_1m[i+1]
-        exit_bar = candles_1m[i+5]
+        entry_bar, exit_bar = candles_1m[i + 1], candles_1m[i + 5]
         entry, exit_price = entry_bar["open"], exit_bar["close"]
         outcome = "TIE" if exit_price == entry else (
-            "WIN" if ((direction=="BUY" and exit_price>entry) or (direction=="SELL" and exit_price<entry)) else "LOSS")
-        position = (candles_1m[i]["time"]-start_ts)/span
+            "WIN" if ((direction == "BUY" and exit_price > entry) or (direction == "SELL" and exit_price < entry)) else "LOSS"
+        )
+        position = (candles_1m[i]["time"] - start_ts) / span
         split = "development" if position < .60 else ("validation" if position < .80 else "test")
         trades.append({
-            "signal_time_utc": datetime.fromtimestamp(candles_1m[i]["time"],timezone.utc).isoformat(),
-            "direction":direction,"entry":entry,"exit":exit_price,"outcome":outcome,"split":split,
-            "setup":"5m swing structure + 1m liquidity sweep/reclaim + displacement"
+            "signal_time_utc": datetime.fromtimestamp(candles_1m[i]["time"], timezone.utc).isoformat(),
+            "direction": direction, "score": score, "entry": entry, "exit": exit_price,
+            "outcome": outcome, "split": split, "setup": "Multi-strategy confluence", "reasons": reasons,
         })
     def metrics(rows):
-        wins=sum(x["outcome"]=="WIN" for x in rows)
-        losses=sum(x["outcome"]=="LOSS" for x in rows)
-        ties=sum(x["outcome"]=="TIE" for x in rows)
-        decisive=wins+losses
-        return {"trades":len(rows),"wins":wins,"losses":losses,"ties":ties,
-                "win_rate_ex_ties_percent":round(100*wins/decisive,2) if decisive else None,
-                "estimated_net_per_unit_stake_at_92pct_payout":round(wins*.92-losses,4)}
+        wins = sum(x["outcome"] == "WIN" for x in rows)
+        losses = sum(x["outcome"] == "LOSS" for x in rows)
+        ties = sum(x["outcome"] == "TIE" for x in rows)
+        decisive = wins + losses
+        return {
+            "trades": len(rows), "wins": wins, "losses": losses, "ties": ties,
+            "win_rate_ex_ties_percent": round(100 * wins / decisive, 2) if decisive else None,
+            "estimated_net_per_unit_stake_at_92pct_payout": round(wins * .92 - losses, 4),
+        }
     return {
-        "total_trades":len(trades),
-        "overall":metrics(trades),
-        "splits":{name:metrics([x for x in trades if x["split"]==name]) for name in ("development","validation","test")},
-        "max_consecutive_losses":max_consecutive_losses(trades),
-        "trades":trades[-200:],
-        "note":"Historical candle-close approximation. Assumes 92% payout for illustrative net/stake only; replace with actual broker payout. Spread/slippage/news not modeled."
+        "total_trades": len(trades), "overall": metrics(trades),
+        "splits": {name: metrics([x for x in trades if x["split"] == name]) for name in ("development", "validation", "test")},
+        "max_consecutive_losses": max_consecutive_losses(trades), "trades": trades[-200:],
+        "note": "Multi-strategy confluence replay; live Forex Factory news filter is not included in historical results. Candle-close approximation; spread/slippage/news not modeled."
     }
+
+
+@app.get("/api/news/status")
+def forex_factory_news_status():
+    refresh_calendar()
+    return jsonify(news_status())
 
 
 @app.get("/api/backtest/real")
