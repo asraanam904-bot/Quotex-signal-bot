@@ -60,18 +60,24 @@ def strategy_breakout_retest(c5, c1):
     return "BUY" if buy else ("SELL" if sell else None)
 
 
-def strategy_liquidity_sweep(c5, c1):
+def strategy_liquidity_sweep(c5, c1, lookback=20, min_body_ratio=0.0, min_sweep_range_fraction=0.0):
     """Sweep of a 20-bar 1m extreme with close back inside, aligned to 5m EMA bias."""
     direction = _trend(c5)
-    if direction is None or len(c1) < 25:
+    if direction is None or len(c1) < lookback + 2:
         return None
-    prior = c1[-21:-1]
+    prior = c1[-(lookback + 1):-1]
     floor = min(float(x["low"]) for x in prior)
     ceiling = max(float(x["high"]) for x in prior)
     last = c1[-1]
     o, h, l, close = (float(last[k]) for k in ("open", "high", "low", "close"))
-    buy = direction == "BUY" and l < floor and close > floor and close > o
-    sell = direction == "SELL" and h > ceiling and close < ceiling and close < o
+    candle_range = max(h - l, 1e-12)
+    body_ratio = abs(close - o) / candle_range
+    avg_range = mean(float(x["high"]) - float(x["low"]) for x in c1[-min(len(c1), 14):])
+    depth = avg_range * min_sweep_range_fraction
+    if body_ratio < min_body_ratio:
+        return None
+    buy = direction == "BUY" and l < floor - depth and close > floor and close > o
+    sell = direction == "SELL" and h > ceiling + depth and close < ceiling and close < o
     if buy:
         return "BUY"
     if sell:
@@ -84,6 +90,60 @@ STRATEGIES = {
     "breakout_retest": strategy_breakout_retest,
     "liquidity_sweep_reclaim": strategy_liquidity_sweep,
 }
+
+
+
+def compare_liquidity_parameter_lab(candles_5m, candles_1m, payout=None):
+    """Grid-search liquidity parameters on development only; validation/test are held out."""
+    if len(candles_1m) < 100 or len(candles_5m) < 40:
+        return {"error": "Insufficient history"}
+    try:
+        payout_fraction = float(str(payout).replace("%", "").replace(",", ".")) / 100.0
+        if not 0 < payout_fraction <= 1:
+            payout_fraction = None
+    except (TypeError, ValueError):
+        payout_fraction = None
+    candidates = [
+        {"lookback": lb, "min_body_ratio": body, "min_sweep_range_fraction": depth}
+        for lb in (10, 15, 20, 30) for body in (0.0, 0.20, 0.35) for depth in (0.0, 0.05)
+    ]
+    start, end = int(candles_1m[0]["time"]), int(candles_1m[-1]["time"])
+    span = max(1, end - start)
+    results = {}
+    for params in candidates:
+        key = "lb{0}_b{1}_d{2}".format(params["lookback"], int(params["min_body_ratio"]*100),
+                                         int(params["min_sweep_range_fraction"]*100))
+        rows, p5, closed5 = [], 0, []
+        for i in range(39, len(candles_1m)-5):
+            decision_close = int(candles_1m[i]["time"]) + 60
+            while p5 < len(candles_5m) and int(candles_5m[p5]["time"])+300 <= decision_close:
+                closed5.append(candles_5m[p5]); p5 += 1
+            if len(closed5) < 40:
+                continue
+            if not all(int(candles_1m[j]["time"]) == int(candles_1m[j-1]["time"])+60 for j in range(i+1,i+6)):
+                continue
+            direction = strategy_liquidity_sweep(closed5[-100:], candles_1m[max(0,i-99):i+1], **params)
+            if direction not in ("BUY","SELL"):
+                continue
+            ratio=(int(candles_1m[i]["time"])-start)/span
+            split="development" if ratio < .60 else ("validation" if ratio < .80 else "test")
+            entry=float(candles_1m[i+1]["open"]); exit_price=float(candles_1m[i+5]["close"])
+            outcome="TIE" if exit_price==entry else ("WIN" if ((direction=="BUY" and exit_price>entry) or (direction=="SELL" and exit_price<entry)) else "LOSS")
+            rows.append({"index":i,"split":split,"outcome":outcome})
+        executable=[]; busy_until=-1
+        for row in rows:
+            if row["index"] >= busy_until:
+                executable.append(row); busy_until=row["index"]+5
+        def summarize(sample):
+            wins=sum(x["outcome"]=="WIN" for x in sample); losses=sum(x["outcome"]=="LOSS" for x in sample)
+            ties=sum(x["outcome"]=="TIE" for x in sample); decisive=wins+losses
+            net=((wins*payout_fraction-losses)/len(sample)) if payout_fraction and sample else None
+            return {"trades":len(sample),"wins":wins,"losses":losses,"ties":ties,
+                    "win_rate_ex_ties_percent":round(100*wins/decisive,2) if decisive else None,
+                    "estimated_net_return_per_unit_stake":round(net,4) if net is not None else None}
+        results[key]={"parameters":params, **{split:summarize([x for x in executable if x["split"]==split])
+                                                  for split in ("development","validation","test")}}
+    return results
 
 
 def compare_strategies(candles_5m, candles_1m, payout=None):
