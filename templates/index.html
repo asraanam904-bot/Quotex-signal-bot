@@ -624,6 +624,15 @@ async function runOtcResearch(){
       reportHtml+="<br>No parameter set passed the minimum development sample (100 trades) with a known payout. No tuned candidate selected.";
     }
     reportHtml+="<br><small>"+(lab.selection_basis||"")+"</small></div>";
+    const ps=d.pair_session_report||{};
+    reportHtml+="<div style='padding:12px 0'><b>Frozen V1 · Pair & UTC session report · 5m</b>";
+    reportHtml+="<br><br><b>Best pairs</b>";
+    (ps.best_pairs||[]).forEach(x=>{reportHtml+="<br>"+x.symbol+": "+x.trades+" trades · "+(x.win_rate_ex_ties_percent??"n/a")+"% · "+x.wins+"W/"+x.losses+"L/"+x.ties+"T";});
+    reportHtml+="<br><br><b>Weakest pairs</b>";
+    (ps.worst_pairs||[]).forEach(x=>{reportHtml+="<br>"+x.symbol+": "+x.trades+" trades · "+(x.win_rate_ex_ties_percent??"n/a")+"% · "+x.wins+"W/"+x.losses+"L/"+x.ties+"T";});
+    reportHtml+="<br><br><b>UTC session results</b>";
+    Object.keys(ps.utc_sessions||{}).forEach(k=>{const x=ps.utc_sessions[k];reportHtml+="<br>"+k+": "+x.trades+" trades · "+(x.win_rate_ex_ties_percent??"n/a")+"% · "+x.wins+"W/"+x.losses+"L/"+x.ties+"T";});
+    reportHtml+="<br><small>Sessions use UTC: Asia 00–07, London 07–13, New York 13–21, rollover 21–24. Historical candle-close approximation.</small></div>";
     report.innerHTML=reportHtml||"No strategy comparison data returned.";
     jsonOut.textContent=JSON.stringify(d,null,2);
   }catch(e){out.textContent="Connection error while checking OTC research.";}
