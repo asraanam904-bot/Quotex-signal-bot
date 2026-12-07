@@ -3,7 +3,7 @@ import os, time, statistics, requests, secrets, threading
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
-from research_strategies import compare_strategies, compare_liquidity_parameter_lab, strategy_confluence_pullback
+from research_strategies import compare_strategies, compare_liquidity_parameter_lab, strategy_confluence_pullback, strategy_real_market_confluence
 
 load_dotenv()
 app = Flask(__name__)
@@ -750,15 +750,22 @@ def scan():
                 expiry_text = "5 MINUTES"
                 reasons += ["OTC strict mode: closed 5m context + closed 1m entry; weaker setups disabled"]
             else:
-                # Preserve the existing real-market analyzer unchanged.
-                candles = fetch_market_candles(symbol, interval, force_refresh=True, venue=venue)
-                signal, score, setup, reasons = analyze(candles)
-                price = candles[-1]["close"]
-                signal_interval = interval
-                entry_text = "NEXT " + interval.upper() + " CANDLE"
-                expiry_text = "1 MINUTE" if interval == "1min" else "5 MINUTES"
+                # Real FX: strict multi-timeframe trend/pullback confirmation.
+                # No loose fallback signal; insufficient or conflicting evidence => NO TRADE.
+                candles_5m = fetch_market_candles(symbol, "5min", force_refresh=True, venue="quotex_live")
+                candles_1m = fetch_market_candles(symbol, "1min", force_refresh=True, venue="quotex_live")
+                direction, reasons = strategy_real_market_confluence(candles_5m, candles_1m)
+                if direction in ("BUY", "SELL"):
+                    signal, score = direction, 85
+                    setup = "Real FX A-grade trend + pullback/reclaim"
+                else:
+                    signal, score, setup = "NO TRADE", 0, "Waiting for real-FX confluence"
+                price = candles_1m[-1]["close"]
+                signal_interval = "1min"
+                entry_text = "NEXT 1-MINUTE CANDLE"
+                expiry_text = "5 MINUTES"
             if signal in ("BUY", "SELL"):
-                result = {"signal": signal, "score": score, "symbol": symbol, "timeframe": signal_interval, "interval": signal_interval, "setup": setup, "reasons": reasons + ["OTCharts " + market_label + ": latest fully CLOSED candles"], "price": price, "updated": time.time(), "signal_time_ist": india_time_string(), "entry": entry_text, "expiry": expiry_text, "execution": "MANUAL_QUOTEX_ONLY", "timezone": "UTC+05:30", "market": market_label, "analysis_timeframe": "5min" if market == "otc" else interval}
+                result = {"signal": signal, "score": score, "symbol": symbol, "timeframe": signal_interval, "interval": signal_interval, "setup": setup, "reasons": reasons + ["OTCharts " + market_label + ": latest fully CLOSED candles"], "price": price, "updated": time.time(), "signal_time_ist": india_time_string(), "entry": entry_text, "expiry": expiry_text, "execution": "MANUAL_QUOTEX_ONLY", "timezone": "UTC+05:30", "market": market_label, "analysis_timeframe": "5min" if market in ("otc", "real") else interval}
                 results.append(result)
                 pair_status.append({"symbol": symbol, "signal": signal, "score": score, "setup": setup, "reasons": result["reasons"]})
             else:
@@ -769,7 +776,7 @@ def scan():
     results.sort(key=lambda row: row.get("score", 0), reverse=True)
     top_result = results[:1]
     message = ("No qualifying setup on this newly closed " + interval + " candle." if not top_result and not errors else "Fresh data unavailable or incomplete; no signal generated." if not top_result else "One strongest signal selected for the NEXT " + interval + " candle.")
-    response = {"market": market_label, "market_open": True, "otc": market == "otc", "interval": interval, "scanned_pairs": active_pairs, "active_pairs_this_scan": active_pairs, "signals": top_result, "all_signal_count": len(results), "pair_status": pair_status, "errors": errors, "count": len(top_result), "current_time_ist": india_time_string(), "timezone": "UTC+05:30", "display_limit": 1, "signal_basis": "LATEST FULLY CLOSED " + interval + " CANDLE", "entry": "NEXT 1-MINUTE CANDLE" if market == "otc" else "NEXT " + interval.upper() + " CANDLE", "expiry": "5 MINUTES" if market == "otc" else ("1 MINUTE" if interval == "1min" else "5 MINUTES"), "analysis_timeframe": "5min" if market == "otc" else interval, "one_signal_per_closed_candle": True, "candle_bucket": candle_bucket, "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET}, "message": message}
+    response = {"market": market_label, "market_open": True, "otc": market == "otc", "interval": interval, "scanned_pairs": active_pairs, "active_pairs_this_scan": active_pairs, "signals": top_result, "all_signal_count": len(results), "pair_status": pair_status, "errors": errors, "count": len(top_result), "current_time_ist": india_time_string(), "timezone": "UTC+05:30", "display_limit": 1, "signal_basis": "LATEST FULLY CLOSED " + interval + " CANDLE", "entry": "NEXT 1-MINUTE CANDLE" if market == "otc" else "NEXT " + interval.upper() + " CANDLE", "expiry": "5 MINUTES" if market in ("otc", "real") else ("1 MINUTE" if interval == "1min" else "5 MINUTES"), "analysis_timeframe": "5min" if market == "otc" else interval, "one_signal_per_closed_candle": True, "candle_bucket": candle_bucket, "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET}, "message": message}
     SCAN_RESULT_CACHE[cache_key] = response
     if len(SCAN_RESULT_CACHE) > 100:
         for old_key in sorted(SCAN_RESULT_CACHE, key=lambda k: k[-1])[:-50]: SCAN_RESULT_CACHE.pop(old_key, None)
