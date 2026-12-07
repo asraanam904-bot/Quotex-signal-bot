@@ -1501,7 +1501,8 @@ def otc_research_backtest():
             "expiry_definitions": {"1m": "Next 1m candle open to its close", "5m": "Next 1m candle open to the close of the fifth complete 1m candle"},
             "symbols_listed_otc": sum(1 for r in rows if isinstance(r, dict) and r.get("isOtc") is True),
             "eligible_symbols": len(eligible), "included_pairs": len(included), "excluded_pairs": excluded,
-            "unsupported_symbols": skipped, "aggregate": aggregate,\n            "strategy_comparison_aggregate": strategy_aggregate, "pairs": included,
+            "unsupported_symbols": skipped, "aggregate": aggregate,
+            "strategy_comparison_aggregate": strategy_aggregate, "pairs": included,
             "api_requests_used_this_run": DAILY_CALLS, "daily_api_budget": DAILY_BUDGET,
             "cache_ttl_seconds": OTC_RESEARCH_CACHE_TTL,
             "important_note": "Historical candle-close results are an approximation of Quotex settlement. Payout-adjusted estimates use the provider's listed payout and are not guarantees."
