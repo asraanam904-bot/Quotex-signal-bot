@@ -560,12 +560,12 @@ def completed_candles(values, interval):
                     dt = dt.astimezone(timezone.utc)
             if dt + timedelta(seconds=sec) <= now:
                 row = {"time": int(dt.timestamp()), "open": f(item["open"]), "high": f(item["high"]),
-       "low": f(item["low"]), "close": f(item["close"]), "_dt": dt}
-for volume_key in ("volume", "tick_volume", "tickVolume", "vol"):
-    if item.get(volume_key) is not None:
-        row["volume"] = f(item[volume_key])
-        break
-completed.append(row)
+                       "low": f(item["low"]), "close": f(item["close"]), "_dt": dt}
+                for volume_key in ("volume", "tick_volume", "tickVolume", "vol"):
+                    if item.get(volume_key) is not None:
+                        row["volume"] = f(item[volume_key])
+                        break
+                completed.append(row)
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
     completed.sort(key=lambda row: row["_dt"])
