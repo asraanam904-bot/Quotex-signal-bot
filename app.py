@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from research_strategies import compare_strategies, compare_liquidity_parameter_lab, strategy_confluence_pullback, strategy_real_market_price_action
 from real_market_strategies import strategy_real_market_confluence
+from five_concepts import analyze_five_concepts
 from news_calendar import check_news, refresh_calendar, status as news_status
 
 load_dotenv()
@@ -558,8 +559,13 @@ def completed_candles(values, interval):
                 else:
                     dt = dt.astimezone(timezone.utc)
             if dt + timedelta(seconds=sec) <= now:
-                completed.append({"time": int(dt.timestamp()), "open": f(item["open"]), "high": f(item["high"]),
-                                  "low": f(item["low"]), "close": f(item["close"]), "_dt": dt})
+                row = {"time": int(dt.timestamp()), "open": f(item["open"]), "high": f(item["high"]),
+       "low": f(item["low"]), "close": f(item["close"]), "_dt": dt}
+for volume_key in ("volume", "tick_volume", "tickVolume", "vol"):
+    if item.get(volume_key) is not None:
+        row["volume"] = f(item[volume_key])
+        break
+completed.append(row)
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
     completed.sort(key=lambda row: row["_dt"])
@@ -732,42 +738,20 @@ def scan():
     live_snapshots = []
     for symbol in active_pairs:
         try:
-            if market == "otc":
-                # OTC alone uses the video-derived 5m context + 1m entry engine.
-                candles_5m = fetch_market_candles(symbol, "5min", force_refresh=True, venue="quotex")
-                candles_1m = fetch_market_candles(symbol, "1min", force_refresh=True, venue="quotex")
-                # High-selectivity OTC setup: 5m EMA 9/21/50 trend stack +
-                # slope, then 1m EMA pullback/reclaim with displacement confirmation.
-                # No fallback to looser patterns: no setup means NO TRADE.
-                direction = strategy_confluence_pullback(candles_5m, candles_1m)
-                if direction in ("BUY", "SELL"):
-                    signal, score = direction, 85
-                    setup = "A-grade 5m trend + 1m pullback/reclaim"
-                    reasons = [
-                        "5m EMA 9/21/50 trend stack and EMA9 slope aligned",
-                        "1m price pulled back into EMA zone and reclaimed EMA9",
-                        "1m confirmation candle passed body-strength and range filters",
-                        "Signal quality score is a filter score, NOT a 90% win probability"
-                    ]
-                else:
-                    signal, score, setup = "NO TRADE", 0, "Waiting for A-grade pullback"
-                    reasons = ["No fully confirmed trend-aligned pullback; no entry"]
-                price = candles_1m[-1]["close"]
-                signal_interval = "1min"
-                entry_text = "NEXT 1-MINUTE CANDLE"
-                expiry_text = "5 MINUTES"
-                reasons += ["OTC strict mode: closed 5m context + closed 1m entry; weaker setups disabled"]
-            else:
-                # Real FX multi-strategy engine with pair-specific Forex Factory news blackout.
-                candles_5m = fetch_market_candles(symbol, "5min", force_refresh=True, venue="quotex_live")
-                candles_1m = fetch_market_candles(symbol, "1min", force_refresh=True, venue="quotex_live")
-                live_snapshots.append({
-                    "symbol": symbol,
-                    "captured_at_utc": datetime.now(timezone.utc).isoformat(),
-                    "price": candles_1m[-1]["close"],
-                    "candles_1m": candles_1m[-20:],
-                    "candles_5m": candles_5m[-12:],
-                })
+            # Both markets use the same five-concept strategy.
+            candles_5m = fetch_market_candles(symbol, "5min", force_refresh=True, venue=venue)
+            candles_1m = fetch_market_candles(symbol, "1min", force_refresh=True, venue=venue)
+            direction, score, reasons, diagnostics = analyze_five_concepts(candles_5m, candles_1m)
+            live_snapshots.append({
+                "symbol": symbol,
+                "captured_at_utc": datetime.now(timezone.utc).isoformat(),
+                "price": candles_1m[-1]["close"],
+                "candles_1m": candles_1m[-24:],
+                "candles_5m": candles_5m[-24:],
+                "concepts": diagnostics,
+                "age_seconds": 0,
+            })
+            if market == "real":
                 news = check_news(symbol)
                 if news["blocked"]:
                     direction, score = None, 0
@@ -775,22 +759,26 @@ def scan():
                         event["impact"] + " " + event["currency"] + ": " + event["title"] + " at " + event["time_utc"]
                         for event in news["events"]
                     ]
-                    signal, setup = "NO TRADE", "Forex Factory news blackout"
+                    setup = "Forex Factory news blackout"
                 else:
-                    direction, score, reasons = strategy_real_market_confluence(candles_5m, candles_1m)
-                    if direction in ("BUY", "SELL"):
-                        signal, setup = direction, "Multi-strategy confluence: S/R + trend pullback + breakout + EMA/RSI"
-                    else:
-                        signal, setup = "NO TRADE", "Waiting for 2-strategy confluence"
+                    setup = "Five-concept price action"
                     reasons.append("Forex Factory high/medium impact news filter: CLEAR")
-                price = candles_1m[-1]["close"]
-                signal_interval = "1min"
-                entry_text = "NEXT 1-MINUTE CANDLE"
-                expiry_text = "5 MINUTES"
+            else:
+                setup = "Five-concept price action"
+            signal = direction if direction in ("BUY", "SELL") else "NO TRADE"
+            price = candles_1m[-1]["close"]
+            signal_interval = "1min"
+            entry_text = "NEXT 1-MINUTE CANDLE"
+            expiry_text = "5 MINUTES"
+            reasons += [
+                "Active concepts: Support/Resistance · Wick · Liquidity Sweep · Volume Oscillator · Volume Histogram",
+                "No EMA/RSI-based entry rules",
+                "OTCharts " + market_label + ": latest fully CLOSED candles"
+            ]
             if signal in ("BUY", "SELL"):
                 result = {"signal": signal, "score": score, "symbol": symbol, "timeframe": signal_interval, "interval": signal_interval, "setup": setup, "reasons": reasons + ["OTCharts " + market_label + ": latest fully CLOSED candles"], "price": price, "updated": time.time(), "signal_time_ist": india_time_string(), "entry": entry_text, "expiry": expiry_text, "execution": "MANUAL_QUOTEX_ONLY", "timezone": "UTC+05:30", "market": market_label, "analysis_timeframe": "5min" if market in ("otc", "real") else interval}
                 results.append(result)
-                pair_status.append({"symbol": symbol, "signal": signal, "score": score, "setup": setup, "reasons": result["reasons"]})
+                pair_status.append({"symbol": symbol, "signal": signal, "score": score, "setup": setup, "reasons": result["reasons"], "concepts": diagnostics})
             else:
                 pair_status.append({"symbol": symbol, "signal": "NO TRADE", "score": 0, "setup": setup, "reasons": reasons})
         except Exception as e:
@@ -805,7 +793,7 @@ def scan():
         message = "Market data error — " + detail
     else:
         message = "No qualifying setup on this newly closed " + interval + " candle."
-    response = {"market": market_label, "market_open": True, "otc": market == "otc", "interval": interval, "scanned_pairs": active_pairs, "active_pairs_this_scan": active_pairs, "signals": top_result, "all_signal_count": len(results), "pair_status": pair_status, "errors": errors, "pair_errors": errors, "count": len(top_result), "current_time_ist": india_time_string(), "timezone": "UTC+05:30", "display_limit": 1, "signal_basis": "LATEST FULLY CLOSED " + interval + " CANDLE", "entry": "NEXT 1-MINUTE CANDLE" if market == "otc" else "NEXT " + interval.upper() + " CANDLE", "expiry": "5 MINUTES" if market in ("otc", "real") else ("1 MINUTE" if interval == "1min" else "5 MINUTES"), "analysis_timeframe": "5min" if market == "otc" else interval, "one_signal_per_closed_candle": True, "candle_bucket": candle_bucket, "live_snapshot": {"captured_at_utc": datetime.now(timezone.utc).isoformat(), "venue": "quotex_live", "intervals": ["1min", "5min"], "pairs": live_snapshots}, "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET}, "message": message}
+    response = {"market": market_label, "market_open": True, "otc": market == "otc", "interval": interval, "scanned_pairs": active_pairs, "active_pairs_this_scan": active_pairs, "signals": top_result, "all_signal_count": len(results), "pair_status": pair_status, "errors": errors, "pair_errors": errors, "count": len(top_result), "current_time_ist": india_time_string(), "timezone": "UTC+05:30", "display_limit": 1, "signal_basis": "LATEST FULLY CLOSED " + interval + " CANDLE", "entry": "NEXT 1-MINUTE CANDLE" if market == "otc" else "NEXT " + interval.upper() + " CANDLE", "expiry": "5 MINUTES" if market in ("otc", "real") else ("1 MINUTE" if interval == "1min" else "5 MINUTES"), "analysis_timeframe": "5min" if market == "otc" else interval, "one_signal_per_closed_candle": True, "candle_bucket": candle_bucket, "live_snapshot": {"captured_at_utc": datetime.now(timezone.utc).isoformat(), "venue": venue, "intervals": ["1min", "5min"], "pairs": live_snapshots}, "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET}, "message": message}
     SCAN_RESULT_CACHE[cache_key] = response
     if len(SCAN_RESULT_CACHE) > 100:
         for old_key in sorted(SCAN_RESULT_CACHE, key=lambda k: k[-1])[:-50]: SCAN_RESULT_CACHE.pop(old_key, None)
