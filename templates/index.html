@@ -452,8 +452,9 @@ function renderLevelsChart(pair, levels){
  if(bars.length<5){status.textContent="Not enough 5m candles to draw chart.";host.innerHTML="";return;}
  const width=Math.max(320,host.clientWidth||320), height=310;
  const pad={l:8,r:8,t:18,b:24}, plotW=width-pad.l-pad.r, plotH=210;
- const volRows=(pair&&pair.candles_1m||[]).slice(-24);
- const volumes=volRows.map(x=>Number(x.volume)).filter(Number.isFinite);
+ const concept=(pair&&pair.concepts)||{};
+ const volRows=concept.volume_histogram_series||[];
+ const volumes=volRows.map(x=>Number(x.value)).filter(Number.isFinite);
  const maxVol=Math.max(1,...volumes);
  const vals=bars.flatMap(x=>[Number(x.high),Number(x.low)]);
  const min=Math.min(...vals), max=Math.max(...vals), span=Math.max(max-min,Math.abs(max)*0.00001);
@@ -478,16 +479,16 @@ function renderLevelsChart(pair, levels){
  svg+='<line x1="'+pad.l+'" y1="242" x2="'+(width-pad.r)+'" y2="242" stroke="#526078" stroke-width="1"/>';
  const vstep=plotW/Math.max(1,volRows.length), vwidth=Math.max(3,vstep*0.58);
  volRows.forEach(function(v,i){
-  const vol=Number(v.volume);
-  if(!Number.isFinite(vol)) return;
-  const x=pad.l+i*vstep+vstep/2, barH=(vol/maxVol)*48;
-  const up=Number(v.close)>=Number(v.open), color=up?"#20d68a":"#ff5364";
+  const val=Number(v.value);
+  if(!Number.isFinite(val)) return;
+  const x=pad.l+i*vstep+vstep/2, barH=(val/maxVol)*48;
+  const color=v.direction==="up"?"#20d68a":"#ff5364";
   svg+='<rect x="'+(x-vwidth/2)+'" y="'+(300-barH)+'" width="'+vwidth+'" height="'+barH+'" fill="'+color+'" opacity=".9"/>';
  });
- svg+='<text x="'+pad.l+'" y="255" fill="#91a0bb" font-size="10">VOLUME</text>';
+ svg+='<text x="'+pad.l+'" y="255" fill="#91a0bb" font-size="10">'+(concept.activity_proxy?"OHLC ACTIVITY PROXY":"PROVIDER VOLUME")+'</text>';
  svg+='<text x="'+pad.l+'" y="'+(height-5)+'" fill="#91a0bb" font-size="10">Older</text><text x="'+(width-pad.r-34)+'" y="'+(height-5)+'" fill="#91a0bb" font-size="10">Latest</text></svg>';
  host.innerHTML=svg;
- status.textContent=pair.symbol+" · 5m candles · "+bars.length+" bars · levels refresh on each successful scan";
+ status.textContent=pair.symbol+" · 5m candles · "+bars.length+" bars · "+(concept.activity_proxy?"OHLC range activity proxy (not volume)":"provider volume bars")+" · refreshes each scan";
 }
 
 function calculateAndRenderLevels(pair){
@@ -540,8 +541,9 @@ function calculateAndRenderLevels(pair){
  const concept=pair.concepts||{};
  document.getElementById("levelsWick").innerHTML="<span>Wick analysis</span><b>"+(concept.wick?concept.wick.signal:"—")+"</b>";
  document.getElementById("levelsSweep").innerHTML="<span>Liquidity sweep</span><b>"+(concept.liquidity_sweep||"—")+"</b>";
- document.getElementById("levelsVO").innerHTML="<span>Volume oscillator</span><b>"+(concept.volume_oscillator_percent===null||concept.volume_oscillator_percent===undefined?"Unavailable":concept.volume_oscillator_percent.toFixed(2)+"%")+"</b>";
- document.getElementById("levelsVH").innerHTML="<span>Volume histogram</span><b>"+(concept.volume_histogram===null||concept.volume_histogram===undefined?"Unavailable":concept.volume_histogram)+" · "+(concept.volume_confirmation?"Confirming":"Not confirming")+"</b>";
+ const activityLabel=concept.activity_proxy?"OHLC activity proxy (not volume)":"Provider volume";
+ document.getElementById("levelsVO").innerHTML="<span>"+activityLabel+" oscillator</span><b>"+(concept.volume_oscillator_percent===null||concept.volume_oscillator_percent===undefined?"Unavailable":concept.volume_oscillator_percent.toFixed(2)+"%")+"</b>";
+ document.getElementById("levelsVH").innerHTML="<span>"+activityLabel+" histogram</span><b>"+(concept.volume_histogram===null||concept.volume_histogram===undefined?"Unavailable":concept.volume_histogram.toFixed(6))+" · "+(concept.volume_confirmation?"Confirming":"Not confirming")+"</b>";
  renderLevelsChart(pair,{
   supportLow:support-tolerance/2,supportHigh:support+tolerance/2,
   resistanceLow:resistance-tolerance/2,resistanceHigh:resistance+tolerance/2,
