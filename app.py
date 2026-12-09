@@ -43,7 +43,7 @@ DAILY_CALLS_DATE = ""
 DAILY_BUDGET = 6500
 SCAN_RESULT_CACHE = {}
 
-REFRESH_EVERY = {"1min": 55, "5min": 260}
+REFRESH_EVERY = {"1min": 115, "5min": 260}
 OTC_SYMBOL_CACHE = {"symbols": [], "fetched_at": 0}
 OTC_SYMBOL_REFRESH_SECONDS = 15 * 60
 REAL_SYMBOL_CACHE = {"symbols": [], "fetched_at": 0}
@@ -712,90 +712,154 @@ def live():
         return jsonify({"error": str(e), "market": "QUOTEX OTC", "otc": True}), 502
 
 
+
+def aggregate_closed_5m_from_1m(candles):
+    """Build completed 5m OHLC bars from contiguous closed 1m candles."""
+    groups = {}
+    for row in candles:
+        stamp = int(row["time"])
+        bucket = (stamp // 300) * 300
+        groups.setdefault(bucket, []).append(row)
+    result = []
+    for bucket, rows in sorted(groups.items()):
+        rows = sorted(rows, key=lambda x: int(x["time"]))
+        if len(rows) != 5 or [int(x["time"]) for x in rows] != [bucket+i*60 for i in range(5)]:
+            continue
+        if bucket + 300 > int(time.time()):
+            continue
+        result.append({
+            "time": bucket, "open": float(rows[0]["open"]),
+            "high": max(float(x["high"]) for x in rows),
+            "low": min(float(x["low"]) for x in rows),
+            "close": float(rows[-1]["close"])
+        })
+    return result
+
+
 @app.get("/api/scan")
 def scan():
-    """Scan selected Quotex book and return at most one signal."""
-    interval = request.args.get("interval", "5min")
-    if interval not in ("1min", "5min"): interval = "5min"
+    """Scan five open pairs on the selected candle timeframe; signal-only."""
+    interval = request.args.get("interval", "1min")
+    if interval not in ("1min", "5min"):
+        interval = "1min"
     market = request.args.get("market", "otc").lower()
-    if market not in ("otc", "real"): return jsonify({"error": "market must be otc or real"}), 400
-    # Both live strategies use a 5m context and a 1m confirmation candle.
-    # Always scan on each completed 1m candle; expiry is fixed at 5 minutes.
-    interval = "1min"
+    if market not in ("otc", "real"):
+        return jsonify({"error": "market must be otc or real"}), 400
+
     venue = "quotex" if market == "otc" else "quotex_live"
     market_label = "QUOTEX OTC" if market == "otc" else "QUOTEX REAL MARKET"
-    candle_bucket = int(time.time() // interval_seconds(interval))
-    cache_key = (market, interval, candle_bucket)
-    if cache_key in SCAN_RESULT_CACHE: return jsonify(SCAN_RESULT_CACHE[cache_key])
+    # 1m uses 1m data and locally aggregated closed 5m context.
+    # 5m uses 5m candles for both context and trigger.
+    # 1m scans are throttled to every 2 minutes to stay below the provider's
+    # 7,000/day plan limit while covering five pairs; 5m scans run every 5m.
+    now_bucket = int(time.time() // (120 if interval == "1min" else 300))
+    cache_key = (market, interval, now_bucket)
+    if cache_key in SCAN_RESULT_CACHE:
+        return jsonify(SCAN_RESULT_CACHE[cache_key])
+
     try:
         symbols = get_open_otc_symbols() if market == "otc" else get_open_quotex_live_symbols()
-        slots = min(2, len(symbols)) if market == "otc" else min(2 if interval == "5min" else 1, len(symbols))
-        start = candle_bucket % len(symbols)
-        active_pairs = [symbols[(start + i) % len(symbols)] for i in range(slots)]
+        if len(symbols) < 5:
+            raise RuntimeError("Only " + str(len(symbols)) + " open pairs are available; five are required.")
+        active_pairs = symbols[:5]
     except Exception as e:
-        return jsonify({"market": market_label, "market_open": False, "otc": market == "otc", "interval": interval, "scanned_pairs": [], "signals": [], "pair_status": [], "errors": [{"error": str(e)}], "count": 0, "message": market_label + " symbols unavailable; no signal generated.", "execution": "MANUAL_QUOTEX_ONLY", "current_time_ist": india_time_string()}), 502
-    results, pair_status, errors = [], [], []
-    live_snapshots = []
+        return jsonify({
+            "market": market_label, "market_open": False, "otc": market == "otc",
+            "interval": interval, "scanned_pairs": [], "signals": [], "pair_status": [],
+            "errors": [{"error": str(e)}], "count": 0,
+            "message": market_label + " symbols unavailable; no signal generated.",
+            "execution": "MANUAL_QUOTEX_ONLY", "current_time_ist": india_time_string()
+        }), 502
+
+    results, pair_status, errors, live_snapshots = [], [], [], []
     for symbol in active_pairs:
         try:
-            # Both markets use the requested eleven-check confluence strategy.
-            candles_5m = fetch_market_candles(symbol, "5min", force_refresh=True, venue=venue)
-            candles_1m = fetch_market_candles(symbol, "1min", force_refresh=True, venue=venue)
-            direction, score, reasons, diagnostics = analyze_five_concepts(candles_5m, candles_1m)
-            live_snapshots.append({
-                "symbol": symbol,
-                "captured_at_utc": datetime.now(timezone.utc).isoformat(),
-                "price": candles_1m[-1]["close"],
-                "candles_1m": candles_1m[-24:],
-                "candles_5m": candles_5m[-24:],
-                "concepts": diagnostics,
-                "age_seconds": 0,
-            })
+            if interval == "1min":
+                candles_1m = fetch_market_candles(symbol, "1min", venue=venue)
+                candles_5m = aggregate_closed_5m_from_1m(candles_1m)
+                if len(candles_5m) < 12:
+                    raise RuntimeError("Not enough complete 5m context bars aggregated from 1m data.")
+                direction, score, reasons, diagnostics = analyze_five_concepts(candles_5m, candles_1m)
+                trigger_candles = candles_1m
+                price = candles_1m[-1]["close"]
+            else:
+                candles_5m = fetch_market_candles(symbol, "5min", venue=venue)
+                direction, score, reasons, diagnostics = analyze_five_concepts(candles_5m, candles_5m)
+                trigger_candles = candles_5m
+                candles_1m = []
+                price = candles_5m[-1]["close"]
+
             if market == "real":
                 news = check_news(symbol)
-                if news["blocked"]:
+                if news.get("blocked"):
                     direction, score = None, 0
-                    reasons = [news["reason"]] + [
-                        event["impact"] + " " + event["currency"] + ": " + event["title"] + " at " + event["time_utc"]
-                        for event in news["events"]
-                    ]
-                    setup = "Forex Factory news blackout"
+                    reasons = [news.get("reason", "Forex Factory news blackout")]
                 else:
-                    setup = "Eleven-check price action"
-                    reasons.append("Forex Factory high/medium impact news filter: CLEAR")
-            else:
-                setup = "Eleven-check price action"
+                    reasons = list(reasons or []) + ["Forex Factory high/medium impact news filter: CLEAR"]
+
             signal = direction if direction in ("BUY", "SELL") else "NO TRADE"
-            live_snapshots[-1]["signal"] = signal
-            live_snapshots[-1]["score"] = score if signal in ("BUY", "SELL") else 0
-            price = candles_1m[-1]["close"]
-            signal_interval = "1min"
-            entry_text = "NEXT 1-MINUTE CANDLE"
-            expiry_text = "5 MINUTES"
-            reasons += ["OTCharts " + market_label + ": latest fully CLOSED candles"]
+            reasons = list(reasons or []) + [
+                "OTCharts " + market_label + ": latest fully CLOSED " + interval + " candles"
+            ]
+            snapshot = {
+                "symbol": symbol, "captured_at_utc": datetime.now(timezone.utc).isoformat(),
+                "price": price, "candles_1m": candles_1m[-24:],
+                "candles_5m": candles_5m[-24:], "concepts": diagnostics,
+                "signal": signal, "score": score if signal in ("BUY", "SELL") else 0
+            }
+            live_snapshots.append(snapshot)
+            pair_status.append({
+                "symbol": symbol, "signal": signal, "score": score if signal != "NO TRADE" else 0,
+                "reasons": reasons, "concepts": diagnostics
+            })
             if signal in ("BUY", "SELL"):
-                result = {"signal": signal, "score": score, "symbol": symbol, "timeframe": signal_interval, "interval": signal_interval, "setup": setup, "reasons": reasons + ["OTCharts " + market_label + ": latest fully CLOSED candles"], "price": price, "updated": time.time(), "signal_time_ist": india_time_string(), "entry": entry_text, "expiry": expiry_text, "execution": "MANUAL_QUOTEX_ONLY", "timezone": "UTC+05:30", "market": market_label, "analysis_timeframe": "5min" if market in ("otc", "real") else interval}
-                results.append(result)
-                pair_status.append({"symbol": symbol, "signal": signal, "score": score, "setup": setup, "reasons": result["reasons"], "concepts": diagnostics})
-            else:
-                pair_status.append({"symbol": symbol, "signal": "NO TRADE", "score": 0, "setup": setup, "reasons": reasons, "concepts": diagnostics})
+                results.append({
+                    "signal": signal, "score": score, "symbol": symbol,
+                    "timeframe": interval, "interval": interval, "reasons": reasons,
+                    "price": price, "updated": time.time(), "signal_time_ist": india_time_string(),
+                    "entry": "NEXT " + ("1-MINUTE" if interval == "1min" else "5-MINUTE") + " CANDLE",
+                    "expiry": "1 MINUTE" if interval == "1min" else "5 MINUTES",
+                    "execution": "MANUAL_QUOTEX_ONLY", "timezone": "UTC+05:30",
+                    "market": market_label, "analysis_timeframe": interval
+                })
         except Exception as e:
             errors.append({"symbol": symbol, "error": str(e)})
-            pair_status.append({"symbol": symbol, "signal": "DATA ERROR", "score": 0, "setup": "Unavailable", "reasons": [str(e)]})
+            pair_status.append({"symbol": symbol, "signal": "NO TRADE", "score": 0,
+                                "reasons": ["Data unavailable: " + str(e)]})
+
     results.sort(key=lambda row: row.get("score", 0), reverse=True)
     top_result = results[:1]
-    if top_result:
-        message = "One strongest signal selected for the NEXT " + interval + " candle."
-    elif errors:
-        detail = "; ".join(str(item.get("symbol", "Pair")) + ": " + str(item.get("error", "Unknown data error")) for item in errors)
-        message = "Market data error — " + detail
-    else:
-        message = "No qualifying setup on this newly closed " + interval + " candle."
-    response = {"market": market_label, "market_open": True, "otc": market == "otc", "interval": interval, "scanned_pairs": active_pairs, "active_pairs_this_scan": active_pairs, "signals": top_result, "all_signal_count": len(results), "pair_status": pair_status, "errors": errors, "pair_errors": errors, "count": len(top_result), "current_time_ist": india_time_string(), "timezone": "UTC+05:30", "display_limit": 1, "signal_basis": "LATEST FULLY CLOSED " + interval + " CANDLE", "entry": "NEXT 1-MINUTE CANDLE" if market == "otc" else "NEXT " + interval.upper() + " CANDLE", "expiry": "5 MINUTES" if market in ("otc", "real") else ("1 MINUTE" if interval == "1min" else "5 MINUTES"), "analysis_timeframe": "5min" if market == "otc" else interval, "one_signal_per_closed_candle": True, "candle_bucket": candle_bucket, "live_snapshot": {"captured_at_utc": datetime.now(timezone.utc).isoformat(), "venue": venue, "intervals": ["1min", "5min"], "pairs": live_snapshots}, "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET}, "message": message}
+    message = (
+        "Five pairs scanned. Strongest qualifying setup selected."
+        if top_result else
+        ("Data unavailable for one or more pairs; check errors below." if errors
+         else "Five pairs scanned. No qualifying setup — NO TRADE.")
+    )
+    response = {
+        "market": market_label, "market_open": True, "otc": market == "otc",
+        "interval": interval, "scanned_pairs": active_pairs,
+        "active_pairs_this_scan": active_pairs, "signals": top_result,
+        "all_signal_count": len(results), "pair_status": pair_status,
+        "errors": errors, "pair_errors": errors, "count": len(top_result),
+        "current_time_ist": india_time_string(), "timezone": "UTC+05:30",
+        "display_limit": 1, "signal_basis": "LATEST FULLY CLOSED " + interval + " CANDLE",
+        "entry": "NEXT 1-MINUTE CANDLE" if interval == "1min" else "NEXT 5-MINUTE CANDLE",
+        "expiry": "1 MINUTE" if interval == "1min" else "5 MINUTES",
+        "analysis_timeframe": interval, "one_signal_per_closed_candle": True,
+        "scan_cadence_seconds": 120 if interval == "1min" else 300,
+        "live_snapshot": {
+            "captured_at_utc": datetime.now(timezone.utc).isoformat(),
+            "venue": venue, "intervals": [interval], "pairs": live_snapshots
+        },
+        "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET},
+        "message": message
+    }
     SCAN_RESULT_CACHE[cache_key] = response
     if len(SCAN_RESULT_CACHE) > 100:
-        for old_key in sorted(SCAN_RESULT_CACHE, key=lambda k: k[-1])[:-50]: SCAN_RESULT_CACHE.pop(old_key, None)
+        for old_key in sorted(SCAN_RESULT_CACHE, key=lambda k: k[-1])[:-50]:
+            SCAN_RESULT_CACHE.pop(old_key, None)
     return jsonify(response)
+
 
 def parse_historical_candles(rows, interval):
     """Keep timestamps for historical replay; unlike live candles, history need not be fresh."""
