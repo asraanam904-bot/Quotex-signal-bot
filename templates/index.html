@@ -187,11 +187,11 @@ readonly
 
 <select id="tf">
 
-<option value="1min">
+<option value="1min" selected>
 1 Minute
 </option>
 
-<option value="5min" selected>
+<option value="5min">
 5 Minutes
 </option>
 
@@ -237,7 +237,7 @@ Automatic pair scanning ON
 
 <div class="card" id="liveSnapshotCard">
   <div style="font-weight:800;margin-bottom:6px">📡 Live Quotex Data Snapshot</div>
-  <div id="liveSnapshotStatus" class="warn">Waiting for next 1-minute scan…</div>
+  <div id="liveSnapshotStatus" class="warn">Waiting for next selected-timeframe scan…</div>
   <button type="button" onclick="copyLiveSnapshot()" style="margin-top:10px">COPY LIVE DATA</button>
   <pre id="liveSnapshotJson" style="white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;font-size:11px;color:#aebbd2"></pre>
 </div>
@@ -263,7 +263,7 @@ Automatic pair scanning ON
 
 ⚠️ This is a decision-aid signal engine, not a guarantee.
 No strategy can honestly guarantee a win rate.
-OTC signals use 5-minute trend/levels + 1-minute entry confirmation. Real-market signals require two strategy confirmations and a fresh Forex Factory news feed. Signals are manual decision aids only; no automatic trade execution.
+1-minute mode: 1m trigger with locally aggregated closed 5m context; scan refreshes every 2 minutes to respect OTCharts daily quota. 5-minute mode: 5m context and trigger; scan refreshes every 5 minutes. Both markets scan up to five open pairs. Signals are manual decision aids only; no automatic trade execution.
 
 </div>
 
@@ -321,7 +321,7 @@ const tf =
 document.getElementById("tf").value;
 
 const sec =
-intervalSeconds(tf);
+(tf === "1min" ? 120 : 300);
 
 const now =
 Math.floor(Date.now()/1000);
@@ -464,6 +464,8 @@ d.signals.length
 
 if(!s){
 
+document.getElementById("why").innerHTML = (d.pair_status || []).slice(0,5).map(function(p){ return `<div class="row"><span>${p.symbol}: ${(p.reasons || ["No qualifying setup"]).join(" · ")}</span><span class="yes">✓</span></div>`; }).join("");
+
 document.getElementById("sig").textContent =
 "⚪ NO TRADE";
 
@@ -474,7 +476,7 @@ d.message ||
 
 
 document.getElementById("pair").textContent =
-"Pairs scanned: "
+"Scanned 5 pairs: "
 +
 (d.scanned_pairs || []).join(" • ");
 
@@ -531,13 +533,13 @@ document.getElementById("sig").textContent =
 
 /* SCORE */
 
-document.getElementById("score").textContent = s.symbol + " • " + (d.interval || interval);
+document.getElementById("score").textContent = s.symbol + " • " + (d.interval || interval) + " • expiry " + (s.expiry || d.expiry || "");
 
 
 /* AUTO PAIR */
 
 document.getElementById("pair").textContent =
-"🤖 Auto-selected pair: "
+"🤖 5 pairs scanned • strongest: "
 +
 s.symbol
 +
