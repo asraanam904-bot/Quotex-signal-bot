@@ -581,7 +581,24 @@ cache:"no-store"
 const d =
 await r.json();
 if(d.live_snapshot && d.live_snapshot.pairs && d.live_snapshot.pairs.length){
-  calculateAndRenderLevels(d.live_snapshot.pairs[d.live_snapshot.pairs.length-1]);
+  const snapshotPairs=d.live_snapshot.pairs;
+  const signalSymbol=(d.signals && d.signals.length && d.signals[0].symbol) ? d.signals[0].symbol : null;
+  const levelsPair=signalSymbol
+    ? snapshotPairs.find(function(p){ return p.symbol===signalSymbol; })
+    : snapshotPairs[0];
+  if(levelsPair){
+    calculateAndRenderLevels(levelsPair);
+    document.getElementById("levelsStatus").textContent =
+      (signalSymbol ? "Levels match signal pair: " : "No signal; showing first successfully scanned pair: ") +
+      levelsPair.symbol + ". Calculated from its own closed 5m/1m candles.";
+  } else {
+    document.getElementById("levelsStatus").textContent =
+      "Levels not shown: signal pair " + signalSymbol + " has no matching candle snapshot. No other pair's levels are substituted.";
+    document.getElementById("levelsStamp").textContent="";
+  }
+} else {
+  document.getElementById("levelsStatus").textContent="No successful pair snapshot in this scan; levels unavailable.";
+  document.getElementById("levelsStamp").textContent="";
 }
 if(d.live_snapshot){
   document.getElementById("liveSnapshotJson").textContent = JSON.stringify(d.live_snapshot, null, 2);
