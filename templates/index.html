@@ -172,12 +172,11 @@ OTC + REAL MARKET • OTCharts candles • Signal-only
 </div>
 
 </div>
-</div>
 
 
 <div class="card">
 
-<div class="market-tabs"><button id="otcBtn" class="market-btn active" onclick="setMarket(this.dataset.market)" data-market="otc">OTC MARKET</button><button id="realBtn" class="market-btn" onclick="setMarket(this.dataset.market)" data-market="real">REAL MARKET</button></div>
+<div class="market-tabs"><button type="button" id="otcBtn" class="market-btn active" onclick="setMarket(this.dataset.market)" data-market="otc">OTC MARKET</button><button type="button" id="realBtn" class="market-btn" onclick="setMarket(this.dataset.market)" data-market="real">REAL MARKET</button></div>
 <div class="controls">
 
 <input
@@ -275,7 +274,16 @@ OTC signals use 5-minute trend/levels + 1-minute entry confirmation. Real-market
 
 let timer;
 let selectedMarket = 'otc';
-function setMarket(market){selectedMarket=market;document.getElementById('otcBtn').classList.toggle('active',market==='otc');document.getElementById('realBtn').classList.toggle('active',market==='real');run();}
+function setMarket(market){
+ if(market!=="otc" && market!=="real") return;
+ selectedMarket=market;
+ document.getElementById("otcBtn").classList.toggle("active",market==="otc");
+ document.getElementById("realBtn").classList.toggle("active",market==="real");
+ document.getElementById("score").textContent="Switching to "+(market==="real"?"Real Market":"OTC Market")+"…";
+ document.getElementById("sig").textContent="⚪";
+ document.getElementById("why").textContent="";
+ run();
+}
 
 
 /* TIMEFRAME */
@@ -395,105 +403,6 @@ async function updateNewsStatus(){
 }
 
 
-function fmtLevel(value, digits){
- return Number(value).toFixed(Math.min(Math.max(digits, 2), 6));
-}
-
-function renderLevelsChart(pair, levels){
- const host=document.getElementById("levelsChart");
- const status=document.getElementById("levelsChartStatus");
- const bars=(pair&&pair.candles_5m||[]).slice(-24);
- if(bars.length<5){status.textContent="Not enough 5m candles to draw chart.";host.innerHTML="";return;}
- const width=Math.max(320,host.clientWidth||320), height=260;
- const pad={l:8,r:8,t:18,b:24}, plotW=width-pad.l-pad.r, plotH=210;
- const vals=bars.flatMap(x=>[Number(x.high),Number(x.low)]);
- const min=Math.min(...vals), max=Math.max(...vals), span=Math.max(max-min,Math.abs(max)*0.00001);
- const y=v=>pad.t+(max-v)/span*plotH;
- const step=plotW/bars.length, bodyW=Math.max(4,step*0.56);
- let svg='<svg viewBox="0 0 '+width+' '+height+'" width="100%" role="img" aria-label="Five minute candlestick chart with support and resistance levels">';
- for(let i=0;i<bars.length;i++){
-  const b=bars[i], x=pad.l+i*step+step/2, o=Number(b.open), cl=Number(b.close), hi=Number(b.high), lo=Number(b.low);
-  const up=cl>=o, color=up?"#20d68a":"#ff5364", top=y(Math.max(o,cl)), bottom=y(Math.min(o,cl));
-  svg+='<line x1="'+x+'" y1="'+y(hi)+'" x2="'+x+'" y2="'+y(lo)+'" stroke="'+color+'" stroke-width="1.5"/>';
-  svg+='<rect x="'+(x-bodyW/2)+'" y="'+top+'" width="'+bodyW+'" height="'+Math.max(2,bottom-top)+'" rx="1" fill="'+color+'"/>';
- }
- function line(value,color,label){
-  const yy=y(value);
-  svg+='<line x1="'+pad.l+'" y1="'+yy+'" x2="'+(width-pad.r)+'" y2="'+yy+'" stroke="'+color+'" stroke-width="1.6" stroke-dasharray="5 4"/>';
-  svg+='<text x="'+(pad.l+5)+'" y="'+Math.max(14,yy-5)+'" fill="'+color+'" font-size="10" font-weight="700">'+label+'</text>';
- }
- line((levels.supportLow+levels.supportHigh)/2,"#38d9ef","SUPPORT");
- line((levels.resistanceLow+levels.resistanceHigh)/2,"#ff6878","RESISTANCE");
- if(levels.stronger!==null) line(levels.stronger,"#c084fc","STRONGER");
- svg+='<text x="'+pad.l+'" y="'+(height-5)+'" fill="#91a0bb" font-size="10">Older</text><text x="'+(width-pad.r-34)+'" y="'+(height-5)+'" fill="#91a0bb" font-size="10">Latest</text></svg>';
- host.innerHTML=svg;
- status.textContent=pair.symbol+" · 5m closed candles · "+bars.length+" bars · support/resistance only";
-}
-
-function calculateAndRenderLevels(pair){
- const status=document.getElementById("levelsStatus");
- const one=(pair&&pair.candles_1m)||[];
- const five=(pair&&pair.candles_5m)||[];
- if(!pair||one.length<3||five.length<6){
-  status.textContent="Not enough fresh candle data to calculate reliable levels.";
-  return;
- }
- const price=Number(one[one.length-1].close);
- const concept=pair.concepts||{};
- const modelLevels=concept.levels||{};
- if(!Number.isFinite(price)||!Number.isFinite(Number(modelLevels.support))||!Number.isFinite(Number(modelLevels.resistance))){
-  status.textContent="Strategy levels unavailable for this candle set.";
-  return;
- }
- const support=Number(modelLevels.support), resistance=Number(modelLevels.resistance);
- const tolerance=Number(modelLevels.tolerance)||0;
- const digits=Math.max(2,((String(price).split(".")[1]||"").length));
- const zone=(v)=>fmtLevel(v-tolerance/2,digits)+" – "+fmtLevel(v+tolerance/2,digits);
- document.getElementById("levelsPrice").innerHTML="<span>Last closed 1m candle close</span><b>"+fmtLevel(price,digits)+"</b>";
- document.getElementById("levelsSupport").innerHTML="<span>Support zone</span><b>"+zone(support)+"</b>";
- document.getElementById("levelsResistance").innerHTML="<span>Resistance zone</span><b>"+zone(resistance)+"</b>";
- document.getElementById("levelsStrong").style.display="none";
- const signal=pair.signal||"NO TRADE";
- const buyCount=Number(concept.buy_confirmations||0), sellCount=Number(concept.sell_confirmations||0);
- let instruction="NOW: WAIT — need at least 4 aligned checks and a structural confirmation.";
- if(signal==="BUY") instruction="BUY BIAS — bullish confluence confirmed on closed candles; re-check the next 1m candle before any manual decision.";
- else if(signal==="SELL") instruction="SELL BIAS — bearish confluence confirmed on closed candles; re-check the next 1m candle before any manual decision.";
- document.getElementById("levelsEntry").innerHTML="Bullish confirmations: <b>"+buyCount+"/11</b><br>Bearish confirmations: <b>"+sellCount+"/11</b><br><b class='wait'>"+instruction+"</b>";
- status.textContent="Support/resistance and all 11 checks are calculated from the same closed 5m/1m candles used by the strategy.";
- document.getElementById("levelsStamp").textContent=pair.symbol+" · Captured "+new Date(pair.captured_at_utc).toLocaleString("en-IN");
- const checks=concept.checks||{};
- const checkLabels=[
-  ["support_resistance","Support & Resistance"],
-  ["ema_9_21","EMA 9 & EMA 21"],
-  ["engulfing","Engulfing"],
-  ["pin_bar","Pin Bar"],
-  ["fake_breakout","Fake Breakout"],
-  ["trap_setup","Trap Setup"],
-  ["momentum_3_candle","3-Candle Momentum"],
-  ["rsi_14","RSI 14"],
-  ["liquidity_sweep","Liquidity Sweep"],
-  ["breakout_retest","Breakout + Retest"],
-  ["five_candle_pattern","5-Candle Pattern"]
- ];
- const structural=concept.structural_confirmation||{};
- const structuralState=structural.state||"NOT CONFIRMED";
- const structuralIcon=structural.confirmed?"✅":"❌";
- const structuralRow="<div style='display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid #53627a;border-radius:8px;padding:9px;margin:8px 0;font-weight:800'><span>Structural Confirmation</span><b>"+structuralIcon+" "+structuralState+"</b></div>";
- document.getElementById("levelsChecks").innerHTML=structuralRow+checkLabels.map(function(item){
-  const value=checks[item[0]];
-  const missing=value===null||value===undefined||value==="NONE"||value==="FLAT"||value==="NO REJECTION";
-  const active=!missing;
-  const icon=active?"✅":"❌";
-  const label=value===null||value===undefined?"NO DATA":String(value);
-  return "<div style='display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid #273449;padding:7px 0'><span>"+item[1]+"</span><b style='text-align:right'>"+icon+" "+label+"</b></div>";
- }).join("")+"<div style='margin-top:8px'>🟢 BUY confirmations: <b>"+(concept.buy_confirmations??0)+"/11</b> · 🔴 SELL confirmations: <b>"+(concept.sell_confirmations??0)+"/11</b></div>";
- renderLevelsChart(pair,{
-  supportLow:support-tolerance/2,supportHigh:support+tolerance/2,
-  resistanceLow:resistance-tolerance/2,resistanceHigh:resistance+tolerance/2,
-  stronger:null
- });
-}
-
 /* MAIN SCAN */
 
 async function run(){
@@ -522,26 +431,6 @@ cache:"no-store"
 
 const d =
 await r.json();
-if(d.live_snapshot && d.live_snapshot.pairs && d.live_snapshot.pairs.length){
-  const snapshotPairs=d.live_snapshot.pairs;
-  const signalSymbol=(d.signals && d.signals.length && d.signals[0].symbol) ? d.signals[0].symbol : null;
-  const levelsPair=signalSymbol
-    ? snapshotPairs.find(function(p){ return p.symbol===signalSymbol; })
-    : snapshotPairs[0];
-  if(levelsPair){
-    calculateAndRenderLevels(levelsPair);
-    document.getElementById("levelsStatus").textContent =
-      (signalSymbol ? "Levels match signal pair: " : "No signal; showing first successfully scanned pair: ") +
-      levelsPair.symbol + ". Calculated from its own closed 5m/1m candles.";
-  } else {
-    document.getElementById("levelsStatus").textContent =
-      "Levels not shown: signal pair " + signalSymbol + " has no matching candle snapshot. No other pair's levels are substituted.";
-    document.getElementById("levelsStamp").textContent="";
-  }
-} else {
-  document.getElementById("levelsStatus").textContent="No successful pair snapshot in this scan; levels unavailable.";
-  document.getElementById("levelsStamp").textContent="";
-}
 if(d.live_snapshot){
   document.getElementById("liveSnapshotJson").textContent = JSON.stringify(d.live_snapshot, null, 2);
   document.getElementById("liveSnapshotStatus").textContent =
