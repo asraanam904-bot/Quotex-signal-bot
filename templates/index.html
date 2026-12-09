@@ -533,7 +533,11 @@ function calculateAndRenderLevels(pair){
   ["breakout_retest","Breakout + Retest"],
   ["five_candle_pattern","5-Candle Pattern"]
  ];
- document.getElementById("levelsChecks").innerHTML=checkLabels.map(function(item){
+ const structural=concept.structural_confirmation||{};
+ const structuralState=structural.state||"NOT CONFIRMED";
+ const structuralIcon=structural.confirmed?"✅":"❌";
+ const structuralRow="<div style='display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid #53627a;border-radius:8px;padding:9px;margin:8px 0;font-weight:800'><span>Structural Confirmation</span><b>"+structuralIcon+" "+structuralState+"</b></div>";
+ document.getElementById("levelsChecks").innerHTML=structuralRow+checkLabels.map(function(item){
   const value=checks[item[0]];
   const missing=value===null||value===undefined||value==="NONE"||value==="FLAT"||value==="NO REJECTION";
   const active=!missing;
