@@ -521,8 +521,12 @@ function calculateAndRenderLevels(pair){
  ];
  document.getElementById("levelsChecks").innerHTML=checkLabels.map(function(item){
   const value=checks[item[0]];
-  return "<div style='display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #273449;padding:5px 0'><span>"+item[1]+"</span><b>"+(value===null||value===undefined?"—":value)+"</b></div>";
- }).join("")+"<div style='margin-top:8px'>Bullish checks: <b>"+(concept.buy_confirmations??0)+"/11</b> · Bearish checks: <b>"+(concept.sell_confirmations??0)+"/11</b></div>";
+  const missing=value===null||value===undefined||value==="NONE"||value==="FLAT"||value==="NO REJECTION";
+  const active=!missing;
+  const icon=active?"✅":"❌";
+  const label=value===null||value===undefined?"NO DATA":String(value);
+  return "<div style='display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid #273449;padding:7px 0'><span>"+item[1]+"</span><b style='text-align:right'>"+icon+" "+label+"</b></div>";
+ }).join("")+"<div style='margin-top:8px'>🟢 BUY confirmations: <b>"+(concept.buy_confirmations??0)+"/11</b> · 🔴 SELL confirmations: <b>"+(concept.sell_confirmations??0)+"/11</b></div>";
  renderLevelsChart(pair,{
   supportLow:support-tolerance/2,supportHigh:support+tolerance/2,
   resistanceLow:resistance-tolerance/2,resistanceHigh:resistance+tolerance/2,

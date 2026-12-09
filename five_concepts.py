@@ -6,6 +6,17 @@ confluence; a single indicator or candle pattern cannot trigger a trade.
 from statistics import mean
 
 
+def _ema(values, period):
+    """Exponential moving average, seeded with the first-period SMA."""
+    if len(values) < period:
+        return None
+    current = mean(values[:period])
+    multiplier = 2.0 / (period + 1.0)
+    for value in values[period:]:
+        current = (float(value) - current) * multiplier + current
+    return current
+
+
 def _rsi(closes, period=14):
     if len(closes) < period + 1:
         return None
@@ -40,8 +51,8 @@ def analyze_five_concepts(c5, c1):
     po, ph, pl, pc = rows[-2]
     p2o, p2h, p2l, p2c = rows[-3]
     closes = [x[3] for x in rows]
-    ema9 = mean(closes[-9:])
-    ema21 = mean(closes[-21:])
+    ema9 = _ema(closes, 9)
+    ema21 = _ema(closes, 21)
     rsi = _rsi(closes, 14)
 
     body = abs(cl-o)
