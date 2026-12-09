@@ -227,10 +227,8 @@ Expiry: —
   <div id="levelsSupport" class="row"><span>Support</span><b>—</b></div>
   <div id="levelsResistance" class="row"><span>Resistance</span><b>—</b></div>
   <div id="levelsStrong" class="row"><span>Stronger level</span><b>—</b></div>
-  <div id="levelsWick" class="row"><span>Wick analysis</span><b>—</b></div>
-  <div id="levelsSweep" class="row"><span>Liquidity sweep</span><b>—</b></div>
-  <div id="levelsVO" class="row"><span>Volume oscillator</span><b>—</b></div>
-  <div id="levelsVH" class="row"><span>Volume histogram</span><b>—</b></div>
+  <div style="font-weight:800;margin:12px 0 6px">Strategy checks (11)</div>
+  <div id="levelsChecks" style="font-size:14px;line-height:1.75"></div>
   <div id="levelsEntry" style="margin-top:10px;font-size:14px;line-height:1.65">🔴 SELL: —<br>🟢 BUY: —<br><b class="wait">NOW: WAIT</b></div>
   <div id="levelsStamp" class="pair"></div>
 </div>
@@ -450,45 +448,30 @@ function renderLevelsChart(pair, levels){
  const status=document.getElementById("levelsChartStatus");
  const bars=(pair&&pair.candles_5m||[]).slice(-24);
  if(bars.length<5){status.textContent="Not enough 5m candles to draw chart.";host.innerHTML="";return;}
- const width=Math.max(320,host.clientWidth||320), height=310;
+ const width=Math.max(320,host.clientWidth||320), height=260;
  const pad={l:8,r:8,t:18,b:24}, plotW=width-pad.l-pad.r, plotH=210;
- const concept=(pair&&pair.concepts)||{};
- const volRows=concept.volume_histogram_series||[];
- const volumes=volRows.map(x=>Number(x.value)).filter(Number.isFinite);
- const maxVol=Math.max(1,...volumes);
  const vals=bars.flatMap(x=>[Number(x.high),Number(x.low)]);
  const min=Math.min(...vals), max=Math.max(...vals), span=Math.max(max-min,Math.abs(max)*0.00001);
  const y=v=>pad.t+(max-v)/span*plotH;
  const step=plotW/bars.length, bodyW=Math.max(4,step*0.56);
- let svg='<svg viewBox="0 0 '+width+' '+height+'" width="100%" role="img" aria-label="Five minute candlestick chart with automatic support and resistance levels">';
+ let svg='<svg viewBox="0 0 '+width+' '+height+'" width="100%" role="img" aria-label="Five minute candlestick chart with support and resistance levels">';
  for(let i=0;i<bars.length;i++){
   const b=bars[i], x=pad.l+i*step+step/2, o=Number(b.open), cl=Number(b.close), hi=Number(b.high), lo=Number(b.low);
   const up=cl>=o, color=up?"#20d68a":"#ff5364", top=y(Math.max(o,cl)), bottom=y(Math.min(o,cl));
   svg+='<line x1="'+x+'" y1="'+y(hi)+'" x2="'+x+'" y2="'+y(lo)+'" stroke="'+color+'" stroke-width="1.5"/>';
   svg+='<rect x="'+(x-bodyW/2)+'" y="'+top+'" width="'+bodyW+'" height="'+Math.max(2,bottom-top)+'" rx="1" fill="'+color+'"/>';
  }
- function line(value,color,label,dash){
+ function line(value,color,label){
   const yy=y(value);
-  svg+='<line x1="'+pad.l+'" y1="'+yy+'" x2="'+(width-pad.r)+'" y2="'+yy+'" stroke="'+color+'" stroke-width="1.6" stroke-dasharray="'+(dash||"5 4")+'"/>';
-  svg+='<rect x="'+(pad.l+3)+'" y="'+Math.max(3,yy-17)+'" width="'+Math.min(150,label.length*6.2+12)+'" height="16" rx="4" fill="#0b1220" opacity=".9"/>';
-  svg+='<text x="'+(pad.l+8)+'" y="'+Math.max(14,yy-5)+'" fill="'+color+'" font-size="10" font-weight="700">'+label+'</text>';
+  svg+='<line x1="'+pad.l+'" y1="'+yy+'" x2="'+(width-pad.r)+'" y2="'+yy+'" stroke="'+color+'" stroke-width="1.6" stroke-dasharray="5 4"/>';
+  svg+='<text x="'+(pad.l+5)+'" y="'+Math.max(14,yy-5)+'" fill="'+color+'" font-size="10" font-weight="700">'+label+'</text>';
  }
  line((levels.supportLow+levels.supportHigh)/2,"#38d9ef","SUPPORT");
  line((levels.resistanceLow+levels.resistanceHigh)/2,"#ff6878","RESISTANCE");
- if(levels.stronger!==null) line(levels.stronger,"#c084fc","STRONGER","3 4");
- svg+='<line x1="'+pad.l+'" y1="242" x2="'+(width-pad.r)+'" y2="242" stroke="#526078" stroke-width="1"/>';
- const vstep=plotW/Math.max(1,volRows.length), vwidth=Math.max(3,vstep*0.58);
- volRows.forEach(function(v,i){
-  const val=Number(v.value);
-  if(!Number.isFinite(val)) return;
-  const x=pad.l+i*vstep+vstep/2, barH=(val/maxVol)*48;
-  const color=v.direction==="up"?"#20d68a":"#ff5364";
-  svg+='<rect x="'+(x-vwidth/2)+'" y="'+(300-barH)+'" width="'+vwidth+'" height="'+barH+'" fill="'+color+'" opacity=".9"/>';
- });
- svg+='<text x="'+pad.l+'" y="255" fill="#91a0bb" font-size="10">'+(concept.activity_proxy?"OHLC ACTIVITY PROXY":"PROVIDER VOLUME")+'</text>';
+ if(levels.stronger!==null) line(levels.stronger,"#c084fc","STRONGER");
  svg+='<text x="'+pad.l+'" y="'+(height-5)+'" fill="#91a0bb" font-size="10">Older</text><text x="'+(width-pad.r-34)+'" y="'+(height-5)+'" fill="#91a0bb" font-size="10">Latest</text></svg>';
  host.innerHTML=svg;
- status.textContent=pair.symbol+" · 5m candles · "+bars.length+" bars · "+(concept.activity_proxy?"OHLC range activity proxy (not volume)":"provider volume bars")+" · refreshes each scan";
+ status.textContent=pair.symbol+" · 5m closed candles · "+bars.length+" bars · support/resistance only";
 }
 
 function calculateAndRenderLevels(pair){
@@ -539,11 +522,24 @@ function calculateAndRenderLevels(pair){
  status.textContent="Calculated from recent 5m swing levels and latest closed 1m candles. Zones are estimates, not guaranteed turning points.";
  document.getElementById("levelsStamp").textContent=pair.symbol+" · Captured "+new Date(pair.captured_at_utc).toLocaleString("en-IN");
  const concept=pair.concepts||{};
- document.getElementById("levelsWick").innerHTML="<span>Wick analysis</span><b>"+(concept.wick?concept.wick.signal:"—")+"</b>";
- document.getElementById("levelsSweep").innerHTML="<span>Liquidity sweep</span><b>"+(concept.liquidity_sweep||"—")+"</b>";
- const activityLabel=concept.activity_proxy?"OHLC activity proxy (not volume)":"Provider volume";
- document.getElementById("levelsVO").innerHTML="<span>"+activityLabel+" oscillator</span><b>"+(concept.volume_oscillator_percent===null||concept.volume_oscillator_percent===undefined?"Unavailable":concept.volume_oscillator_percent.toFixed(2)+"%")+"</b>";
- document.getElementById("levelsVH").innerHTML="<span>"+activityLabel+" histogram</span><b>"+(concept.volume_histogram===null||concept.volume_histogram===undefined?"Unavailable":concept.volume_histogram.toFixed(6))+" · "+(concept.volume_confirmation?"Confirming":"Not confirming")+"</b>";
+ const checks=concept.checks||{};
+ const checkLabels=[
+  ["support_resistance","Support & Resistance"],
+  ["ema_9_21","EMA 9 & EMA 21"],
+  ["engulfing","Engulfing"],
+  ["pin_bar","Pin Bar"],
+  ["fake_breakout","Fake Breakout"],
+  ["trap_setup","Trap Setup"],
+  ["momentum_3_candle","3-Candle Momentum"],
+  ["rsi_14","RSI 14"],
+  ["liquidity_sweep","Liquidity Sweep"],
+  ["breakout_retest","Breakout + Retest"],
+  ["five_candle_pattern","5-Candle Pattern"]
+ ];
+ document.getElementById("levelsChecks").innerHTML=checkLabels.map(function(item){
+  const value=checks[item[0]];
+  return "<div style='display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #273449;padding:5px 0'><span>"+item[1]+"</span><b>"+(value===null||value===undefined?"—":value)+"</b></div>";
+ }).join("")+"<div style='margin-top:8px'>Bullish checks: <b>"+(concept.buy_confirmations??0)+"/11</b> · Bearish checks: <b>"+(concept.sell_confirmations??0)+"/11</b></div>";
  renderLevelsChart(pair,{
   supportLow:support-tolerance/2,supportHigh:support+tolerance/2,
   resistanceLow:resistance-tolerance/2,resistanceHigh:resistance+tolerance/2,
