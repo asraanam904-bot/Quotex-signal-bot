@@ -772,10 +772,7 @@ def scan():
             signal_interval = "1min"
             entry_text = "NEXT 1-MINUTE CANDLE"
             expiry_text = "5 MINUTES"
-            reasons += [
-                "Active strategy checks: Support/Resistance · EMA 9/21 · Engulfing · Pin Bar · Fake Breakout · Trap Setup · 3-Candle Momentum · RSI 14 · Liquidity Sweep · Breakout + Retest · 5-Candle Pattern",
-                "OTCharts " + market_label + ": latest fully CLOSED candles"
-            ]
+            reasons += ["OTCharts " + market_label + ": latest fully CLOSED candles"]
             if signal in ("BUY", "SELL"):
                 result = {"signal": signal, "score": score, "symbol": symbol, "timeframe": signal_interval, "interval": signal_interval, "setup": setup, "reasons": reasons + ["OTCharts " + market_label + ": latest fully CLOSED candles"], "price": price, "updated": time.time(), "signal_time_ist": india_time_string(), "entry": entry_text, "expiry": expiry_text, "execution": "MANUAL_QUOTEX_ONLY", "timezone": "UTC+05:30", "market": market_label, "analysis_timeframe": "5min" if market in ("otc", "real") else interval}
                 results.append(result)
