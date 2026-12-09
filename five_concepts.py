@@ -147,9 +147,25 @@ def analyze_five_concepts(c5, c1):
     buy_score = sum(bool(x) for x in buy_flags)
     sell_score = sum(bool(x) for x in sell_flags)
 
-    # Require at least four aligned checks, including a structural event.
+    # Separate market-structure confirmation using recent swing highs/lows.
+    # Compare two adjacent 8-candle windows; this is displayed separately
+    # and is not counted as one of the eleven checks.
+    structure_old = rows[-18:-10]
+    structure_new = rows[-10:-2]
+    old_high = max(x[1] for x in structure_old)
+    new_high = max(x[1] for x in structure_new)
+    old_low = min(x[2] for x in structure_old)
+    new_low = min(x[2] for x in structure_new)
+    bullish_structure = new_high > old_high and new_low > old_low
+    bearish_structure = new_high < old_high and new_low < old_low
+    structural_state = ("BULLISH STRUCTURAL" if bullish_structure else
+                        ("BEARISH STRUCTURAL" if bearish_structure else "NOT CONFIRMED"))
+
+    # Require at least four aligned checks, including an aligned structure.
     buy_anchor = sr_buy or fake_buy or trap_buy or sweep_low or breakout_retest_buy
     sell_anchor = sr_sell or fake_sell or trap_sell or sweep_high or breakout_retest_sell
+    buy_structural_confirmed = bullish_structure and buy_anchor
+    sell_structural_confirmed = bearish_structure and sell_anchor
     conflict = buy_score >= 3 and sell_score >= 3
     diagnostics = {
         "ready": True,
@@ -159,6 +175,14 @@ def analyze_five_concepts(c5, c1):
             "resistance_zone": [resistance-tolerance/2, resistance+tolerance/2],
         },
         "checks": checks,
+        "structural_confirmation": {
+            "confirmed": bullish_structure or bearish_structure,
+            "state": structural_state,
+            "bullish": bullish_structure,
+            "bearish": bearish_structure,
+            "buy_aligned": buy_structural_confirmed,
+            "sell_aligned": sell_structural_confirmed,
+        },
         "buy_confirmations": buy_score,
         "sell_confirmations": sell_score,
         "rsi_14_value": round(rsi, 2) if rsi is not None else None,
@@ -167,8 +191,8 @@ def analyze_five_concepts(c5, c1):
 
     if conflict:
         return None, 0, ["Conflicting bullish and bearish confirmations; WAIT"], diagnostics
-    if buy_score >= 4 and buy_anchor and buy_score > sell_score:
+    if buy_score >= 4 and buy_structural_confirmed and buy_score > sell_score:
         return "BUY", min(99, round(buy_score/11*100)), ["Bullish confirmations: " + str(buy_score) + "/11", "Structural confirmation present"], diagnostics
-    if sell_score >= 4 and sell_anchor and sell_score > buy_score:
+    if sell_score >= 4 and sell_structural_confirmed and sell_score > buy_score:
         return "SELL", min(99, round(sell_score/11*100)), ["Bearish confirmations: " + str(sell_score) + "/11", "Structural confirmation present"], diagnostics
     return None, 0, ["Insufficient aligned confirmations; WAIT", "BUY " + str(buy_score) + "/11 · SELL " + str(sell_score) + "/11"], diagnostics
