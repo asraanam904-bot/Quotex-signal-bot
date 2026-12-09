@@ -608,8 +608,7 @@ if(scanErrors.length){
 }
 
 
-document.getElementById("entry").innerHTML =
-"Entry: —<br>Expiry: —";
+
 
 
 }
@@ -643,20 +642,7 @@ document.getElementById("sig").textContent =
 
 /* SCORE */
 
-document.getElementById("score").textContent =
-s.symbol
-+
-" • "
-+
-(d.interval || interval)
-+
-" • confirmation "
-+
-(s.score || 0)
-+
-"/100"
-+
-(s.price ? " • "+s.price : "");
+document.getElementById("score").textContent = s.symbol + " • " + (d.interval || interval);
 
 
 /* AUTO PAIR */
