@@ -820,7 +820,8 @@ def scan():
                     "entry": "NEXT " + ("1-MINUTE" if interval == "1min" else "5-MINUTE") + " CANDLE",
                     "expiry": "1 MINUTE" if interval == "1min" else "5 MINUTES",
                     "execution": "MANUAL_QUOTEX_ONLY", "timezone": "UTC+05:30",
-                    "market": market_label, "analysis_timeframe": interval
+                    "market": market_label, "analysis_timeframe": interval,
+                    "concepts": diagnostics
                 })
         except Exception as e:
             errors.append({"symbol": symbol, "error": str(e)})
