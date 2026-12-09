@@ -738,7 +738,7 @@ def scan():
     live_snapshots = []
     for symbol in active_pairs:
         try:
-            # Both markets use the same five-concept strategy.
+            # Both markets use the requested eleven-check confluence strategy.
             candles_5m = fetch_market_candles(symbol, "5min", force_refresh=True, venue=venue)
             candles_1m = fetch_market_candles(symbol, "1min", force_refresh=True, venue=venue)
             direction, score, reasons, diagnostics = analyze_five_concepts(candles_5m, candles_1m)
@@ -761,18 +761,19 @@ def scan():
                     ]
                     setup = "Forex Factory news blackout"
                 else:
-                    setup = "Five-concept price action"
+                    setup = "Eleven-check price action"
                     reasons.append("Forex Factory high/medium impact news filter: CLEAR")
             else:
-                setup = "Five-concept price action"
+                setup = "Eleven-check price action"
             signal = direction if direction in ("BUY", "SELL") else "NO TRADE"
+            live_snapshots[-1]["signal"] = signal
+            live_snapshots[-1]["score"] = score if signal in ("BUY", "SELL") else 0
             price = candles_1m[-1]["close"]
             signal_interval = "1min"
             entry_text = "NEXT 1-MINUTE CANDLE"
             expiry_text = "5 MINUTES"
             reasons += [
-                "Active concepts: Support/Resistance · Wick · Liquidity Sweep · Volume Oscillator · Volume Histogram",
-                "No EMA/RSI-based entry rules",
+                "Active strategy checks: Support/Resistance · EMA 9/21 · Engulfing · Pin Bar · Fake Breakout · Trap Setup · 3-Candle Momentum · RSI 14 · Liquidity Sweep · Breakout + Retest · 5-Candle Pattern",
                 "OTCharts " + market_label + ": latest fully CLOSED candles"
             ]
             if signal in ("BUY", "SELL"):
@@ -780,7 +781,7 @@ def scan():
                 results.append(result)
                 pair_status.append({"symbol": symbol, "signal": signal, "score": score, "setup": setup, "reasons": result["reasons"], "concepts": diagnostics})
             else:
-                pair_status.append({"symbol": symbol, "signal": "NO TRADE", "score": 0, "setup": setup, "reasons": reasons})
+                pair_status.append({"symbol": symbol, "signal": "NO TRADE", "score": 0, "setup": setup, "reasons": reasons, "concepts": diagnostics})
         except Exception as e:
             errors.append({"symbol": symbol, "error": str(e)})
             pair_status.append({"symbol": symbol, "signal": "DATA ERROR", "score": 0, "setup": "Unavailable", "reasons": [str(e)]})

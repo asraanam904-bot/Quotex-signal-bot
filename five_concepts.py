@@ -1,125 +1,163 @@
-"""Unified five-concept price-action engine for Quotex OTC and real markets.
+"""Eleven-check price-action strategy for Quotex OTC and real markets.
 
-No EMA, RSI, MACD, or trend indicators are used for live entries.
-If provider volume is absent, candle-range activity is shown as an explicitly labelled OHLC proxy, never as true volume or tick count.
+Uses 5m structure and fully closed 1m candles. Signals require aligned
+confluence; a single indicator or candle pattern cannot trigger a trade.
 """
 from statistics import mean
 
 
-def _vol(row):
-    for key in ("volume", "tick_volume", "tickVolume", "vol"):
-        value = row.get(key)
-        try:
-            number = float(value)
-            if number >= 0:
-                return number
-        except (TypeError, ValueError):
-            pass
-    return None
-
-
-def _zone_levels(c5):
-    sample = c5[-31:-1]
-    if len(sample) < 10:
+def _rsi(closes, period=14):
+    if len(closes) < period + 1:
         return None
-    ranges = [float(x["high"]) - float(x["low"]) for x in sample]
-    tolerance = max(mean(ranges[-14:]) * 0.12, 1e-12)
-    price = float(c5[-1]["close"])
-    lows = sorted(float(x["low"]) for x in sample if float(x["low"]) < price)
-    highs = sorted(float(x["high"]) for x in sample if float(x["high"]) > price)
-    support = max(lows) if lows else min(float(x["low"]) for x in sample)
-    resistance = min(highs) if highs else max(float(x["high"]) for x in sample)
-    return {
-        "support": support, "resistance": resistance, "tolerance": tolerance,
-        "support_zone": [support-tolerance/2, support+tolerance/2],
-        "resistance_zone": [resistance-tolerance/2, resistance+tolerance/2],
-        "stronger_support": next((x for x in lows if x < support-tolerance), None),
-        "stronger_resistance": next((x for x in highs if x > resistance+tolerance), None),
-    }
+    changes = [closes[i] - closes[i-1] for i in range(1, len(closes))]
+    gains = [max(x, 0.0) for x in changes[-period:]]
+    losses = [max(-x, 0.0) for x in changes[-period:]]
+    avg_gain, avg_loss = mean(gains), mean(losses)
+    if avg_loss == 0:
+        return 100.0 if avg_gain > 0 else 50.0
+    rs = avg_gain / avg_loss
+    return 100.0 - (100.0 / (1.0 + rs))
+
+
+def _candle(row):
+    return tuple(float(row[k]) for k in ("open", "high", "low", "close"))
 
 
 def analyze_five_concepts(c5, c1):
-    """Return (direction, score, reasons, diagnostics) from the five requested concepts."""
-    if len(c5) < 12 or len(c1) < 25:
-        return None, 0, ["Need at least 12 closed 5m and 25 closed 1m candles"], {"ready": False}
-    levels = _zone_levels(c5)
-    if not levels:
-        return None, 0, ["Insufficient 5m structure"], {"ready": False}
+    """Return (direction, score, reasons, diagnostics) using only requested checks."""
+    if len(c5) < 12 or len(c1) < 30:
+        return None, 0, ["Need at least 12 closed 5m and 30 closed 1m candles"], {"ready": False}
 
-    last = c1[-1]
-    o, h, low, close = (float(last[k]) for k in ("open", "high", "low", "close"))
-    body = abs(close-o)
-    candle_range = max(h-low, 1e-12)
-    upper_wick = h-max(o, close)
-    lower_wick = min(o, close)-low
-    bullish_wick = close > o and lower_wick >= max(body*1.2, candle_range*0.25)
-    bearish_wick = close < o and upper_wick >= max(body*1.2, candle_range*0.25)
+    # Closed 5m structure levels; last candle is the latest fully closed candle.
+    structure = c5[-25:-1]
+    support = min(float(x["low"]) for x in structure)
+    resistance = max(float(x["high"]) for x in structure)
+    avg_5m_range = mean(float(x["high"]) - float(x["low"]) for x in structure[-14:])
+    tolerance = max(avg_5m_range * 0.12, 1e-12)
 
-    prior = c1[-21:-1]
-    prior_low = min(float(x["low"]) for x in prior)
-    prior_high = max(float(x["high"]) for x in prior)
-    sweep_low = low < prior_low and close > prior_low and close > o
-    sweep_high = h > prior_high and close < prior_high and close < o
+    rows = [_candle(x) for x in c1[-30:]]
+    o, h, lo, cl = rows[-1]
+    po, ph, pl, pc = rows[-2]
+    p2o, p2h, p2l, p2c = rows[-3]
+    closes = [x[3] for x in rows]
+    ema9 = mean(closes[-9:])
+    ema21 = mean(closes[-21:])
+    rsi = _rsi(closes, 14)
 
-    volumes = [_vol(x) for x in c1]
-    actual_volume_ready = all(v is not None for v in volumes[-21:])
-    vo = None
-    histogram = None
-    histogram_series = []
-    volume_confirmation = False
-    if actual_volume_ready:
-        fast = mean(volumes[-5:])
-        slow = mean(volumes[-20:])
-        vo = ((fast-slow)/slow*100.0) if slow > 0 else None
-        histogram = volumes[-1]
-        baseline = mean(volumes[-21:-1])
-        volume_confirmation = vo is not None and vo > 0 and baseline > 0 and histogram > baseline
-        histogram_series = [{"value": _vol(x), "direction": "up" if float(x["close"]) >= float(x["open"]) else "down"} for x in c1[-24:]]
-        data_mode = "ACTUAL PROVIDER VOLUME"
-    else:
-        # OHLC cannot reveal traded volume or tick count. Use candle range only
-        # as a clearly labelled price-activity proxy; never call it volume.
-        activity = [max(float(x["high"]) - float(x["low"]), 0.0) for x in c1]
-        fast = mean(activity[-5:])
-        slow = mean(activity[-20:])
-        vo = ((fast-slow)/slow*100.0) if slow > 0 else None
-        histogram = activity[-1]
-        baseline = mean(activity[-21:-1])
-        volume_confirmation = vo is not None and vo > 0 and baseline > 0 and histogram > baseline
-        histogram_series = [{"value": activity[i], "direction": "up" if float(c1[i]["close"]) >= float(c1[i]["open"]) else "down"} for i in range(max(0, len(c1)-24), len(c1))]
-        data_mode = "OHLC RANGE ACTIVITY PROXY — NOT VOLUME OR TICK COUNT"
+    body = abs(cl-o)
+    candle_range = max(h-lo, 1e-12)
+    upper = h-max(o, cl)
+    lower = min(o, cl)-lo
+    prev_body_top, prev_body_bottom = max(po, pc), min(po, pc)
 
-    near_support = abs(low-levels["support"]) <= levels["tolerance"]*1.5
-    near_resistance = abs(h-levels["resistance"]) <= levels["tolerance"]*1.5
-    buy_structure = (sweep_low or (near_support and bullish_wick))
-    sell_structure = (sweep_high or (near_resistance and bearish_wick))
+    # 1. Support / resistance reaction.
+    near_support = abs(lo-support) <= tolerance * 2 or abs(cl-support) <= tolerance * 2
+    near_resistance = abs(h-resistance) <= tolerance * 2 or abs(cl-resistance) <= tolerance * 2
+    sr_buy = near_support and cl > o and lower >= max(body*0.8, candle_range*0.18)
+    sr_sell = near_resistance and cl < o and upper >= max(body*0.8, candle_range*0.18)
 
-    diagnostics = {
-        "ready": True,
-        "levels": levels,
-        "wick": {
-            "upper": upper_wick, "lower": lower_wick,
-            "signal": "BULLISH REJECTION" if bullish_wick else ("BEARISH REJECTION" if bearish_wick else "NO CLEAR REJECTION")
-        },
-        "liquidity_sweep": "LOW SWEEP / RECLAIM" if sweep_low else ("HIGH SWEEP / REJECTION" if sweep_high else "NONE"),
-        "volume_oscillator_percent": round(vo, 2) if vo is not None else None,
-        "volume_histogram": histogram,
-        "volume_histogram_series": histogram_series,
-        "volume_confirmation": volume_confirmation,
-        "volume_available": actual_volume_ready,
-        "volume_data_mode": data_mode,
-        "activity_proxy": not actual_volume_ready,
+    # 2. EMA 9 / EMA 21 trend.
+    ema_bull = ema9 > ema21
+    ema_bear = ema9 < ema21
+
+    # 3. Engulfing candles.
+    bullish_engulf = pc < po and cl > o and o <= pc and cl >= po and body >= abs(pc-po)
+    bearish_engulf = pc > po and cl < o and o >= pc and cl <= po and body >= abs(pc-po)
+
+    # 4. Pin-bar rejection.
+    bullish_pin = lower >= max(body*2, candle_range*0.55) and upper <= candle_range*0.25 and cl > o
+    bearish_pin = upper >= max(body*2, candle_range*0.55) and lower <= candle_range*0.25 and cl < o
+
+    # Prior range excludes the latest two candles.
+    prior = rows[-22:-2]
+    prior_high = max(x[1] for x in prior)
+    prior_low = min(x[2] for x in prior)
+
+    # 5. Fake breakout: previous candle pokes through and closes back inside.
+    fake_down = pl < prior_low and pc > prior_low
+    fake_up = ph > prior_high and pc < prior_high
+    fake_buy = fake_down and cl > pc and cl > o
+    fake_sell = fake_up and cl < pc and cl < o
+
+    # 6. Trap: failed breakout followed by a reversal candle.
+    trap_buy = fake_down and cl > pc and cl > o and lower > body
+    trap_sell = fake_up and cl < pc and cl < o and upper > body
+
+    # 7. Three-candle momentum.
+    momentum_buy = rows[-1][3] > rows[-2][3] > rows[-3][3]
+    momentum_sell = rows[-1][3] < rows[-2][3] < rows[-3][3]
+
+    # 8. RSI 14 momentum confirmation (neutral band is not directional).
+    rsi_buy = rsi is not None and 52 <= rsi <= 70
+    rsi_sell = rsi is not None and 30 <= rsi <= 48
+
+    # 9. Liquidity sweep of recent 1m highs/lows and close back through level.
+    sweep_low = lo < prior_low and cl > prior_low
+    sweep_high = h > prior_high and cl < prior_high
+
+    # 10. Breakout + retest: prior candle closes beyond 5m level;
+    # latest candle retests the level and closes back in breakout direction.
+    breakout_retest_buy = pc > resistance and lo <= resistance + tolerance and cl > resistance and cl > o
+    breakout_retest_sell = pc < support and h >= support - tolerance and cl < support and cl < o
+
+    # 11. Five-candle sequence: impulse, pause, breakout, then two-candle pullback
+    # that holds the breakout zone (pattern is complete on the latest closed candle).
+    seq = rows[-5:]
+    s0, s1, s2, s3, s4 = seq
+    big0 = abs(s0[3]-s0[0]) >= max((s0[1]-s0[2])*0.60, 1e-12)
+    small1 = abs(s1[3]-s1[0]) <= max(abs(s0[3]-s0[0])*0.55, 1e-12)
+    bullish_sequence = (
+        big0 and s0[3] > s0[0] and small1 and s2[3] > max(s0[1], s1[1])
+        and s3[3] < s3[0] and s4[3] < s4[0] and s4[2] > s2[0]
+    )
+    bearish_sequence = (
+        big0 and s0[3] < s0[0] and small1 and s2[3] < min(s0[2], s1[2])
+        and s3[3] > s3[0] and s4[3] > s4[0] and s4[1] < s2[0]
+    )
+
+    checks = {
+        "support_resistance": "BULLISH REJECTION" if sr_buy else ("BEARISH REJECTION" if sr_sell else "NO REJECTION"),
+        "ema_9_21": "BULLISH" if ema_bull else ("BEARISH" if ema_bear else "FLAT"),
+        "engulfing": "BULLISH" if bullish_engulf else ("BEARISH" if bearish_engulf else "NONE"),
+        "pin_bar": "BULLISH REJECTION" if bullish_pin else ("BEARISH REJECTION" if bearish_pin else "NONE"),
+        "fake_breakout": "FAILED DOWN BREAK" if fake_down else ("FAILED UP BREAK" if fake_up else "NONE"),
+        "trap_setup": "BULL TRAP REVERSAL" if trap_buy else ("BEAR TRAP REVERSAL" if trap_sell else "NONE"),
+        "momentum_3_candle": "BULLISH" if momentum_buy else ("BEARISH" if momentum_sell else "NONE"),
+        "rsi_14": round(rsi, 2) if rsi is not None else None,
+        "liquidity_sweep": "LOW SWEEP" if sweep_low else ("HIGH SWEEP" if sweep_high else "NONE"),
+        "breakout_retest": "BULLISH RETEST" if breakout_retest_buy else ("BEARISH RETEST" if breakout_retest_sell else "NONE"),
+        "five_candle_pattern": "BULLISH SEQUENCE" if bullish_sequence else ("BEARISH SEQUENCE" if bearish_sequence else "NONE"),
     }
 
-    if not volume_confirmation:
-        return None, 0, ["Volume/price-activity oscillator and histogram do not confirm expanding activity", "WAIT for confirmation"], diagnostics
+    buy_flags = [sr_buy, ema_bull, bullish_engulf, bullish_pin, fake_buy, trap_buy,
+                 momentum_buy, rsi_buy, sweep_low, breakout_retest_buy, bullish_sequence]
+    sell_flags = [sr_sell, ema_bear, bearish_engulf, bearish_pin, fake_sell, trap_sell,
+                  momentum_sell, rsi_sell, sweep_high, breakout_retest_sell, bearish_sequence]
+    buy_score = sum(bool(x) for x in buy_flags)
+    sell_score = sum(bool(x) for x in sell_flags)
 
-    buy = buy_structure and (sweep_low or bullish_wick)
-    sell = sell_structure and (sweep_high or bearish_wick)
-    if buy and sell:
-        return None, 0, ["Conflicting wick/liquidity signals; WAIT"], diagnostics
-    if buy:
-        return "BUY", 85, ["5m support zone identified", "1m bullish lower-wick rejection or sell-side liquidity sweep", "Volume/price-activity oscillator positive and latest histogram above recent average"], diagnostics
-    if sell:
-        return "SELL", 85, ["5m resistance zone identified", "1m bearish upper-wick rejection or buy-side liquidity sweep", "Volume Oscillator positive and latest histogram above recent average"], diagnostics
-    return None, 0, ["No confirmed support/resistance reaction or liquidity sweep", "WAIT"], diagnostics
+    # Require at least four aligned checks, including a structural event.
+    buy_anchor = sr_buy or fake_buy or trap_buy or sweep_low or breakout_retest_buy
+    sell_anchor = sr_sell or fake_sell or trap_sell or sweep_high or breakout_retest_sell
+    conflict = buy_score >= 3 and sell_score >= 3
+    diagnostics = {
+        "ready": True,
+        "levels": {
+            "support": support, "resistance": resistance, "tolerance": tolerance,
+            "support_zone": [support-tolerance/2, support+tolerance/2],
+            "resistance_zone": [resistance-tolerance/2, resistance+tolerance/2],
+        },
+        "checks": checks,
+        "buy_confirmations": buy_score,
+        "sell_confirmations": sell_score,
+        "rsi_14_value": round(rsi, 2) if rsi is not None else None,
+        "ema_9": ema9, "ema_21": ema21,
+    }
+
+    if conflict:
+        return None, 0, ["Conflicting bullish and bearish confirmations; WAIT"], diagnostics
+    if buy_score >= 4 and buy_anchor and buy_score > sell_score:
+        return "BUY", min(99, round(buy_score/11*100)), ["Bullish confirmations: " + str(buy_score) + "/11", "Structural confirmation present"], diagnostics
+    if sell_score >= 4 and sell_anchor and sell_score > buy_score:
+        return "SELL", min(99, round(sell_score/11*100)), ["Bearish confirmations: " + str(sell_score) + "/11", "Structural confirmation present"], diagnostics
+    return None, 0, ["Insufficient aligned confirmations; WAIT", "BUY " + str(buy_score) + "/11 · SELL " + str(sell_score) + "/11"], diagnostics
