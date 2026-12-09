@@ -168,7 +168,7 @@ overflow-wrap:anywhere
 
 <div class="sub">
 <span class="pulse"></span>
-OTC + REAL MARKET • OTCharts candles • Signal-only
+REAL MARKET ONLY • OTCharts candles • Signal-only
 </div>
 
 </div>
@@ -176,7 +176,7 @@ OTC + REAL MARKET • OTCharts candles • Signal-only
 
 <div class="card">
 
-<div class="market-tabs"><button type="button" id="otcBtn" class="market-btn active" onclick="setMarket(this.dataset.market)" data-market="otc">OTC MARKET</button><button type="button" id="realBtn" class="market-btn" onclick="setMarket(this.dataset.market)" data-market="real">REAL MARKET</button></div>
+<div class="entry" style="margin:0 0 10px">🌍 REAL MARKET ONLY</div>
 <div class="controls">
 
 <input
@@ -264,7 +264,7 @@ Automatic pair scanning ON
 
 ⚠️ This is a decision-aid signal engine, not a guarantee.
 No strategy can honestly guarantee a win rate.
-1-minute mode: 1m trigger with locally aggregated closed 5m context; scan refreshes every 2 minutes to respect OTCharts daily quota. 5-minute mode: 5m context and trigger; scan refreshes every 5 minutes. Both markets scan up to five open pairs. Signals are manual decision aids only; no automatic trade execution.
+Real Market only: four open pairs scanned every minute. 1-minute mode uses 1m trigger candles with locally aggregated closed 5m context; 5-minute mode uses 5m context and trigger. Signals are manual decision aids only; no automatic trade execution.
 
 </div>
 
@@ -274,17 +274,7 @@ No strategy can honestly guarantee a win rate.
 <script>
 
 let timer;
-let selectedMarket = 'otc';
-function setMarket(market){
- if(market!=="otc" && market!=="real") return;
- selectedMarket=market;
- document.getElementById("otcBtn").classList.toggle("active",market==="otc");
- document.getElementById("realBtn").classList.toggle("active",market==="real");
- document.getElementById("score").textContent="Switching to "+(market==="real"?"Real Market":"OTC Market")+"…";
- document.getElementById("sig").textContent="⚪";
- document.getElementById("why").textContent="";
- run();
-}
+const selectedMarket = 'real';
 
 
 /* TIMEFRAME */
@@ -321,8 +311,7 @@ function updateCountdown(){
 const tf =
 document.getElementById("tf").value;
 
-const sec =
-(tf === "1min" ? 120 : 300);
+const sec = 60;
 
 const now =
 Math.floor(Date.now()/1000);
@@ -435,8 +424,8 @@ await r.json();
 if(d.live_snapshot){
   document.getElementById("liveSnapshotJson").textContent = JSON.stringify(d.live_snapshot, null, 2);
   document.getElementById("liveSnapshotStatus").textContent =
-    "Captured " + (d.live_snapshot.pairs || []).length + " pair(s) · " +
-    new Date(d.live_snapshot.captured_at_utc).toLocaleTimeString() + " · OTCharts Quotex LIVE";
+    "Captured " + (d.live_snapshot.pairs || []).length + " Real Market pair(s) · " +
+    new Date(d.live_snapshot.captured_at_utc).toLocaleTimeString() + " · OTCharts LIVE";
 }
 
 
@@ -479,7 +468,7 @@ d.signals.length
 
 if(!s){
 
-document.getElementById("why").innerHTML = (d.pair_status || []).slice(0,5).map(function(p){ return `<div class="row"><span>${p.symbol}: ${(p.reasons || ["No qualifying setup"]).join(" · ")}<br>${alignmentHtml(p.concepts)}</span><span class="yes">✓</span></div>`; }).join("");
+document.getElementById("why").innerHTML = (d.pair_status || []).slice(0,5).map(function(p){ return `<div class="row"><span>${p.symbol} · Closed close: ${p.close_price ?? "N/A"}<br>${(p.reasons || ["No qualifying setup"]).join(" · ")}<br>${alignmentHtml(p.concepts)}</span><span class="yes">✓</span></div>`; }).join("");
 document.getElementById("alignment").style.display="none";
 
 document.getElementById("sig").textContent =
@@ -492,7 +481,7 @@ d.message ||
 
 
 document.getElementById("pair").textContent =
-"Scanned 5 pairs: "
+"Scanned 4 Real Market pairs: "
 +
 (d.scanned_pairs || []).join(" • ");
 
@@ -549,7 +538,7 @@ document.getElementById("sig").textContent =
 
 /* SCORE */
 
-document.getElementById("score").textContent = s.symbol + " • " + (d.interval || interval) + " • expiry " + (s.expiry || d.expiry || "");
+document.getElementById("score").textContent = s.symbol + " • " + (d.interval || interval) + " • expiry " + (s.expiry || d.expiry || "") + " • Closed candle close: " + (s.close_price ?? s.price ?? "N/A");
 document.getElementById("alignment").innerHTML = alignmentHtml(s.concepts);
 document.getElementById("alignment").style.display = s.concepts ? "block" : "none";
 
@@ -557,7 +546,7 @@ document.getElementById("alignment").style.display = s.concepts ? "block" : "non
 /* AUTO PAIR */
 
 document.getElementById("pair").textContent =
-"🤖 5 pairs scanned • strongest: "
+"🤖 4 Real Market pairs scanned • strongest: "
 +
 s.symbol
 +
@@ -771,7 +760,7 @@ updateCountdown();
 const tf =
 document.getElementById("tf").value;
 
-const sec = (tf === "1min" ? 120 : 300);
+const sec = 60;
 
 const u =
 Math.floor(Date.now()/1000);
