@@ -482,44 +482,28 @@ function calculateAndRenderLevels(pair){
   status.textContent="Not enough fresh candle data to calculate reliable levels.";
   return;
  }
- const price=Number(pair.price);
- const bars=five.slice(-12);
- const avgRange=bars.reduce((sum,x)=>sum+(Number(x.high)-Number(x.low)),0)/bars.length;
- const tolerance=Math.max(avgRange*0.12, Math.abs(price)*0.00001);
- const pivotsHigh=[], pivotsLow=[];
- for(let i=1;i<bars.length-1;i++){
-  const h=Number(bars[i].high), l=Number(bars[i].low);
-  if(h>=Number(bars[i-1].high)&&h>=Number(bars[i+1].high)) pivotsHigh.push(h);
-  if(l<=Number(bars[i-1].low)&&l<=Number(bars[i+1].low)) pivotsLow.push(l);
+ const price=Number(one[one.length-1].close);
+ const concept=pair.concepts||{};
+ const modelLevels=concept.levels||{};
+ if(!Number.isFinite(price)||!Number.isFinite(Number(modelLevels.support))||!Number.isFinite(Number(modelLevels.resistance))){
+  status.textContent="Strategy levels unavailable for this candle set.";
+  return;
  }
- const below=pivotsLow.filter(x=>x<price).sort((a,b)=>b-a);
- const above=pivotsHigh.filter(x=>x>price).sort((a,b)=>a-b);
- const support=below[0]??Math.min(...bars.map(x=>Number(x.low)));
- const resistance=above[0]??Math.max(...bars.map(x=>Number(x.high)));
- const strongerSupport=below.find(x=>x<support-tolerance)??null;
- const strongerResistance=above.find(x=>x>resistance+tolerance)??null;
- const digits=Math.max(2,((String(pair.price).split(".")[1]||"").length));
+ const support=Number(modelLevels.support), resistance=Number(modelLevels.resistance);
+ const tolerance=Number(modelLevels.tolerance)||0;
+ const digits=Math.max(2,((String(price).split(".")[1]||"").length));
  const zone=(v)=>fmtLevel(v-tolerance/2,digits)+" – "+fmtLevel(v+tolerance/2,digits);
  document.getElementById("levelsPrice").innerHTML="<span>Last closed 1m candle close</span><b>"+fmtLevel(price,digits)+"</b>";
  document.getElementById("levelsSupport").innerHTML="<span>Support zone</span><b>"+zone(support)+"</b>";
  document.getElementById("levelsResistance").innerHTML="<span>Resistance zone</span><b>"+zone(resistance)+"</b>";
- const strong=strongerResistance!==null?("Resistance: "+zone(strongerResistance)):strongerSupport!==null?("Support: "+zone(strongerSupport)):"No separate stronger swing level";
- document.getElementById("levelsStrong").innerHTML="<span>Stronger level</span><b>"+strong+"</b>";
- const a=one[one.length-2], b=one[one.length-1];
- const ac=Number(a.close), bh=Number(b.high), bl=Number(b.low), bo=Number(b.open), bc=Number(b.close);
- const sellBreak=ac<support-tolerance/2;
- const sellRetest=sellBreak && bh>=support-tolerance && bc<support-tolerance/2 && bc<bo;
- const buyBreak=ac>resistance+tolerance/2;
- const buyRetest=buyBreak && bl<=resistance+tolerance && bc>resistance+tolerance/2 && bc>bo;
- const sellText="SELL: Wait for a 1m close below support, then a retest and bearish rejection.";
- const buyText="BUY: Wait for a 1m close above resistance, then a retest and bullish hold.";
- let nowText="NOW: WAIT — no confirmed break-and-retest.";
- if(sellRetest) nowText="NOW: SELL setup condition met on the latest two closed 1m candles; re-check live price/news.";
- else if(buyRetest) nowText="NOW: BUY setup condition met on the latest two closed 1m candles; re-check live price/news.";
- else if(sellBreak) nowText="NOW: WAIT — support broke, but retest/rejection is not confirmed.";
- else if(buyBreak) nowText="NOW: WAIT — resistance broke, but retest/hold is not confirmed.";
- document.getElementById("levelsEntry").innerHTML="🔴 "+sellText+"<br>🟢 "+buyText+"<br><b class='wait'>"+nowText+"</b>";
- status.textContent="Calculated from recent 5m swing levels and latest closed 1m candles. Zones are estimates, not guaranteed turning points.";
+ document.getElementById("levelsStrong").style.display="none";
+ const signal=pair.signal||"NO TRADE";
+ const buyCount=Number(concept.buy_confirmations||0), sellCount=Number(concept.sell_confirmations||0);
+ let instruction="NOW: WAIT — need at least 4 aligned checks and a structural confirmation.";
+ if(signal==="BUY") instruction="BUY BIAS — bullish confluence confirmed on closed candles; re-check the next 1m candle before any manual decision.";
+ else if(signal==="SELL") instruction="SELL BIAS — bearish confluence confirmed on closed candles; re-check the next 1m candle before any manual decision.";
+ document.getElementById("levelsEntry").innerHTML="Bullish confirmations: <b>"+buyCount+"/11</b><br>Bearish confirmations: <b>"+sellCount+"/11</b><br><b class='wait'>"+instruction+"</b>";
+ status.textContent="Support/resistance and all 11 checks are calculated from the same closed 5m/1m candles used by the strategy.";
  document.getElementById("levelsStamp").textContent=pair.symbol+" · Captured "+new Date(pair.captured_at_utc).toLocaleString("en-IN");
  const concept=pair.concepts||{};
  const checks=concept.checks||{};
@@ -543,7 +527,7 @@ function calculateAndRenderLevels(pair){
  renderLevelsChart(pair,{
   supportLow:support-tolerance/2,supportHigh:support+tolerance/2,
   resistanceLow:resistance-tolerance/2,resistanceHigh:resistance+tolerance/2,
-  stronger:strongerResistance!==null?strongerResistance:strongerSupport
+  stronger:null
  });
 }
 
