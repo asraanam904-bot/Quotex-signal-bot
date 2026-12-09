@@ -505,7 +505,6 @@ function calculateAndRenderLevels(pair){
  document.getElementById("levelsEntry").innerHTML="Bullish confirmations: <b>"+buyCount+"/11</b><br>Bearish confirmations: <b>"+sellCount+"/11</b><br><b class='wait'>"+instruction+"</b>";
  status.textContent="Support/resistance and all 11 checks are calculated from the same closed 5m/1m candles used by the strategy.";
  document.getElementById("levelsStamp").textContent=pair.symbol+" · Captured "+new Date(pair.captured_at_utc).toLocaleString("en-IN");
- const concept=pair.concepts||{};
  const checks=concept.checks||{};
  const checkLabels=[
   ["support_resistance","Support & Resistance"],
