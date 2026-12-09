@@ -753,8 +753,7 @@ updateCountdown();
 const tf =
 document.getElementById("tf").value;
 
-const sec =
-intervalSeconds(tf);
+const sec = (tf === "1min" ? 120 : 300);
 
 const u =
 Math.floor(Date.now()/1000);
