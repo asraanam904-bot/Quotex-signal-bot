@@ -161,11 +161,8 @@ def analyze_five_concepts(c5, c1):
     structural_state = ("BULLISH STRUCTURAL" if bullish_structure else
                         ("BEARISH STRUCTURAL" if bearish_structure else "NOT CONFIRMED"))
 
-    # Require at least four aligned checks, including an aligned structure.
-    buy_anchor = sr_buy or fake_buy or trap_buy or sweep_low or breakout_retest_buy
-    sell_anchor = sr_sell or fake_sell or trap_sell or sweep_high or breakout_retest_sell
-    buy_structural_confirmed = bullish_structure and buy_anchor
-    sell_structural_confirmed = bearish_structure and sell_anchor
+    # Minimum three aligned checks can trigger; no need for all eleven.
+    # Keep the conflict guard so mixed bullish/bearish readings remain NO TRADE.
     conflict = buy_score >= 3 and sell_score >= 3
     diagnostics = {
         "ready": True,
@@ -180,8 +177,8 @@ def analyze_five_concepts(c5, c1):
             "state": structural_state,
             "bullish": bullish_structure,
             "bearish": bearish_structure,
-            "buy_aligned": buy_structural_confirmed,
-            "sell_aligned": sell_structural_confirmed,
+            "buy_aligned": bullish_structure,
+            "sell_aligned": bearish_structure,
         },
         "buy_confirmations": buy_score,
         "sell_confirmations": sell_score,
@@ -191,8 +188,8 @@ def analyze_five_concepts(c5, c1):
 
     if conflict:
         return None, 0, ["Conflicting bullish and bearish confirmations; WAIT"], diagnostics
-    if buy_score >= 4 and buy_structural_confirmed and buy_score > sell_score:
-        return "BUY", min(99, round(buy_score/11*100)), ["Bullish confirmations: " + str(buy_score) + "/11", "Structural confirmation present"], diagnostics
-    if sell_score >= 4 and sell_structural_confirmed and sell_score > buy_score:
-        return "SELL", min(99, round(sell_score/11*100)), ["Bearish confirmations: " + str(sell_score) + "/11", "Structural confirmation present"], diagnostics
-    return None, 0, ["Insufficient aligned confirmations; WAIT", "BUY " + str(buy_score) + "/11 · SELL " + str(sell_score) + "/11"], diagnostics
+    if buy_score >= 3 and buy_score > sell_score:
+        return "BUY", min(99, round(buy_score/11*100)), ["Bullish confirmations: " + str(buy_score) + "/11"], diagnostics
+    if sell_score >= 3 and sell_score > buy_score:
+        return "SELL", min(99, round(sell_score/11*100)), ["Bearish confirmations: " + str(sell_score) + "/11"], diagnostics
+    return None, 0, ["Need at least 3 aligned confirmations or direction is tied; WAIT", "BUY " + str(buy_score) + "/11 · SELL " + str(sell_score) + "/11"], diagnostics
