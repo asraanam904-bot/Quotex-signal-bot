@@ -764,7 +764,7 @@ def scan():
                     setup = "Eleven-check price action"
                     reasons.append("Forex Factory high/medium impact news filter: CLEAR")
             else:
-                setup = "Five-concept price action"
+                setup = "Eleven-check price action"
             signal = direction if direction in ("BUY", "SELL") else "NO TRADE"
             live_snapshots[-1]["signal"] = signal
             live_snapshots[-1]["score"] = score if signal in ("BUY", "SELL") else 0
