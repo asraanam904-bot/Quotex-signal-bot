@@ -226,34 +226,8 @@ Automatic pair scanning ON
 <div id="dataError" class="pair" style="display:none;color:#ff9999;white-space:normal;overflow-wrap:anywhere;font-size:13px;margin-top:8px"></div>
 
 
-<div id="entry" class="entry">
-Entry: —
-<br>
-Expiry: —
 </div>
 
-</div>
-
-<div class="card" id="levelsCard">
-  <div style="font-weight:800;margin-bottom:8px">🎯 Important Levels & Entry Conditions</div>
-  <div id="levelsStatus" class="warn">Run a REAL MARKET or OTC scan to calculate levels from the latest closed candles.</div>
-  <div id="levelsPrice" class="row"><span>Last closed 1m candle close</span><b>—</b></div>
-  <div id="levelsSupport" class="row"><span>Support</span><b>—</b></div>
-  <div id="levelsResistance" class="row"><span>Resistance</span><b>—</b></div>
-  <div id="levelsStrong" class="row"><span>Stronger level</span><b>—</b></div>
-  <div style="font-weight:800;margin:12px 0 6px">Strategy checks (11)</div>
-  <div id="levelsChecks" style="font-size:14px;line-height:1.75"></div>
-  <div id="levelsEntry" style="margin-top:10px;font-size:14px;line-height:1.65">🔴 SELL: —<br>🟢 BUY: —<br><b class="wait">NOW: WAIT</b></div>
-  <div id="levelsStamp" class="pair"></div>
-</div>
-
-
-<div class="card" id="levelsChartCard">
- <div style="font-weight:800;margin-bottom:8px">📊 Auto-marked 5m Chart</div>
- <div class="warn" id="levelsChartStatus">Chart will appear after a successful REAL MARKET or OTC scan.</div>
- <div id="levelsChart" style="width:100%;overflow:hidden;margin-top:8px"></div>
- <div class="warn" style="margin-top:8px">Support · Resistance · 5m closed candles · 11 strategy checks</div>
-</div>
 <div class="card">
 
 <div id="nextScan" class="next">
@@ -285,38 +259,6 @@ Expiry: —
 </div>
 
 
-
-<div class="card">
-  <div style="font-weight:800;margin-bottom:8px">🧪 OTC Historical Backtest</div>
-  <div class="sub">Replays the same 5m context + 1m entry logic on available historical candles.</div>
-  <input id="btSymbol" value="XAUUSD_otc" aria-label="OTC symbol" style="margin-top:10px">
-  <button onclick="runBacktest()" style="margin-top:10px;background:#b45309">RUN HISTORICAL BACKTEST</button>
-  <div id="btResult" class="warn" style="margin-top:12px">Backtest not run yet.</div>
-</div>
-
-<div class="card">
-  <div style="font-weight:800;margin-bottom:8px">📈 Real Market Price-Action Backtest</div>
-  <div class="sub">Replays the same 2-of-4 strategy confluence on real-market candles. News blackout is live-only; historical news is not replayed.</div>
-  <input id="realBtSymbol" value="EURUSD" aria-label="Real market symbol" style="margin-top:10px">
-  <button onclick="runRealBacktest()" style="margin-top:10px;background:#2563eb">RUN REAL-MARKET BACKTEST</button>
-  <div id="realBtResult" class="warn" style="margin-top:12px">Real-market backtest not run yet.</div>
-  <details style="margin-top:10px"><summary style="cursor:pointer;color:#b9c3d8">Real-market backtest JSON</summary><pre id="realBtJson" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;font-size:11px;color:#dbe3f5"></pre></details>
-</div>
-
-<div class="card">
-  <div style="font-weight:800;margin-bottom:8px">🧪 All-Pairs OTC Research Lab</div>
-  <div class="sub">Run the protected historical audit across supported OTC pairs. Your research token is sent only in the request header and is not saved by this page.</div>
-  <input id="researchToken" type="password" autocomplete="off" placeholder="Enter OTC research token" aria-label="Research token" style="margin-top:10px">
-  <button id="researchRunBtn" onclick="runOtcResearch()" style="margin-top:10px;background:#7c3aed">RUN ALL-PAIRS RESEARCH</button>
-  <div id="researchResult" class="warn" style="margin-top:12px">Research not run yet.</div>
-  <details style="margin-top:10px"><summary style="cursor:pointer;color:#b9c7df">Full research JSON</summary><pre id="researchJson" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;font-size:11px;color:#dbe3f5"></pre></details>
-</div>
-
-<div class="card">
-  <div style="font-weight:800;margin-bottom:8px">📊 Strategy Comparison — All Pairs</div>
-  <div class="sub">Pooled EMA, Breakout-Retest and Liquidity Sweep results across all included OTC pairs. Check validation and test sample sizes before interpreting accuracy.</div>
-  <div id="strategyAggregate" class="warn" style="margin-top:10px">Run All-Pairs Research to populate this report.</div>
-</div>
 
 <div class="card warn">
 
@@ -560,8 +502,7 @@ const interval =
 document.getElementById("tf").value;
 
 
-document.getElementById("score").textContent =
-"Scanning automatic pairs…";
+document.getElementById("score").textContent = "Scanning…";
 const dataErrorBox = document.getElementById("dataError");
 dataErrorBox.style.display = "none";
 dataErrorBox.textContent = "";
@@ -667,8 +608,7 @@ if(scanErrors.length){
 }
 
 
-document.getElementById("entry").innerHTML =
-"Entry: —<br>Expiry: —";
+
 
 
 }
@@ -702,20 +642,7 @@ document.getElementById("sig").textContent =
 
 /* SCORE */
 
-document.getElementById("score").textContent =
-s.symbol
-+
-" • "
-+
-(d.interval || interval)
-+
-" • confirmation "
-+
-(s.score || 0)
-+
-"/100"
-+
-(s.price ? " • "+s.price : "");
+document.getElementById("score").textContent = s.symbol + " • " + (d.interval || interval);
 
 
 /* AUTO PAIR */
@@ -728,14 +655,6 @@ s.symbol
 " • "
 +
 (d.active_pairs_this_scan || []).join(" • ");
-
-
-/* ENTRY + EXPIRY */
-
-document.getElementById("entry").innerHTML =
-"📊 Analysis: <b>5-MINUTE STRUCTURE + 1-MINUTE CONFIRMATION</b><br>👉 Entry: <b>NEXT 1-MINUTE CANDLE</b><br>⏰ Expiry: <b>5 MINUTES</b>";
-
-}
 
 
 /* REASONS */
@@ -912,15 +831,12 @@ document
 .addEventListener(
 "change",
 function(){
- this.value="1min";
  updateCountdown();
  run();
 }
 );
 
-// Both OTC and real-market strategies use a 1m trigger candle.
-document.getElementById("tf").value="1min";
-document.getElementById("tf").disabled=true;
+// User can select the 1-minute or 5-minute dashboard.
 
 
 /* START */
