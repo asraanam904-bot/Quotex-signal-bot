@@ -223,7 +223,7 @@ Expiry: —
 <div class="card" id="levelsCard">
   <div style="font-weight:800;margin-bottom:8px">🎯 Important Levels & Entry Conditions</div>
   <div id="levelsStatus" class="warn">Run a REAL MARKET or OTC scan to calculate levels from the latest closed candles.</div>
-  <div id="levelsPrice" class="row"><span>Current price</span><b>—</b></div>
+  <div id="levelsPrice" class="row"><span>Last closed 1m candle close</span><b>—</b></div>
   <div id="levelsSupport" class="row"><span>Support</span><b>—</b></div>
   <div id="levelsResistance" class="row"><span>Resistance</span><b>—</b></div>
   <div id="levelsStrong" class="row"><span>Stronger level</span><b>—</b></div>
@@ -517,7 +517,7 @@ function calculateAndRenderLevels(pair){
  const strongerResistance=above.find(x=>x>resistance+tolerance)??null;
  const digits=Math.max(2,((String(pair.price).split(".")[1]||"").length));
  const zone=(v)=>fmtLevel(v-tolerance/2,digits)+" – "+fmtLevel(v+tolerance/2,digits);
- document.getElementById("levelsPrice").innerHTML="<span>Current price</span><b>"+fmtLevel(price,digits)+"</b>";
+ document.getElementById("levelsPrice").innerHTML="<span>Last closed 1m candle close</span><b>"+fmtLevel(price,digits)+"</b>";
  document.getElementById("levelsSupport").innerHTML="<span>Support zone</span><b>"+zone(support)+"</b>";
  document.getElementById("levelsResistance").innerHTML="<span>Resistance zone</span><b>"+zone(resistance)+"</b>";
  const strong=strongerResistance!==null?("Resistance: "+zone(strongerResistance)):strongerSupport!==null?("Support: "+zone(strongerSupport)):"No separate stronger swing level";
