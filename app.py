@@ -766,6 +766,8 @@ def scan():
             else:
                 setup = "Five-concept price action"
             signal = direction if direction in ("BUY", "SELL") else "NO TRADE"
+            live_snapshots[-1]["signal"] = signal
+            live_snapshots[-1]["score"] = score if signal in ("BUY", "SELL") else 0
             price = candles_1m[-1]["close"]
             signal_interval = "1min"
             entry_text = "NEXT 1-MINUTE CANDLE"
