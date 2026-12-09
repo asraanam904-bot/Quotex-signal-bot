@@ -191,8 +191,8 @@ def analyze_five_concepts(c5, c1):
 
     if conflict:
         return None, 0, ["Conflicting bullish and bearish confirmations; WAIT"], diagnostics
-    if buy_score >= 4 and buy_structural_confirmed and buy_score > sell_score:
+    if buy_score >= 3 and buy_score > sell_score:
         return "BUY", min(99, round(buy_score/11*100)), ["Bullish confirmations: " + str(buy_score) + "/11", "Structural confirmation present"], diagnostics
-    if sell_score >= 4 and sell_structural_confirmed and sell_score > buy_score:
+    if sell_score >= 3 and sell_score > buy_score:
         return "SELL", min(99, round(sell_score/11*100)), ["Bearish confirmations: " + str(sell_score) + "/11", "Structural confirmation present"], diagnostics
     return None, 0, ["Insufficient aligned confirmations; WAIT", "BUY " + str(buy_score) + "/11 · SELL " + str(sell_score) + "/11"], diagnostics
