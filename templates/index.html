@@ -216,6 +216,7 @@ ANALYZE NOW
 <div id="score" class="score">
 Waiting…
 </div>
+<div id="alignment" class="entry" style="display:none;text-align:left;line-height:1.6"></div>
 
 
 <div id="pair" class="pair pair-name">
@@ -453,6 +454,20 @@ return;
 }
 
 
+function alignmentHtml(concepts){
+ if(!concepts) return "";
+ const structure=concepts.structural_confirmation||{};
+ const state=structure.state||"NOT CONFIRMED";
+ const buy=Number(concepts.buy_confirmations||0);
+ const sell=Number(concepts.sell_confirmations||0);
+ const buyAligned=structure.buy_aligned ? "YES" : "NO";
+ const sellAligned=structure.sell_aligned ? "YES" : "NO";
+ return "<b>11-STRATEGY ALIGNMENT</b><br>"+
+ "🟢 BUY aligned: <b>"+buy+"/11</b> · Structural: <b>"+buyAligned+"</b><br>"+
+ "🔴 SELL aligned: <b>"+sell+"/11</b> · Structural: <b>"+sellAligned+"</b><br>"+
+ "Structure: <b>"+escapeHtml(state)+"</b>";
+}
+
 /* STRONGEST SIGNAL */
 
 const s =
@@ -464,7 +479,8 @@ d.signals.length
 
 if(!s){
 
-document.getElementById("why").innerHTML = (d.pair_status || []).slice(0,5).map(function(p){ return `<div class="row"><span>${p.symbol}: ${(p.reasons || ["No qualifying setup"]).join(" · ")}</span><span class="yes">✓</span></div>`; }).join("");
+document.getElementById("why").innerHTML = (d.pair_status || []).slice(0,5).map(function(p){ return `<div class="row"><span>${p.symbol}: ${(p.reasons || ["No qualifying setup"]).join(" · ")}<br>${alignmentHtml(p.concepts)}</span><span class="yes">✓</span></div>`; }).join("");
+document.getElementById("alignment").style.display="none";
 
 document.getElementById("sig").textContent =
 "⚪ NO TRADE";
@@ -534,6 +550,8 @@ document.getElementById("sig").textContent =
 /* SCORE */
 
 document.getElementById("score").textContent = s.symbol + " • " + (d.interval || interval) + " • expiry " + (s.expiry || d.expiry || "");
+document.getElementById("alignment").innerHTML = alignmentHtml(s.concepts);
+document.getElementById("alignment").style.display = s.concepts ? "block" : "none";
 
 
 /* AUTO PAIR */
