@@ -184,6 +184,15 @@ def analyze_five_concepts(c5, c1):
                  momentum_buy, rsi_buy, sweep_low, breakout_retest_buy, bullish_sequence]
     sell_flags = [sr_sell, ema_bear, bearish_engulf, bearish_pin, fake_sell, trap_sell,
                   momentum_sell, rsi_sell, sweep_high, breakout_retest_sell, bearish_sequence]
+    strategy_names = [
+        "support_resistance", "ema_9_21", "engulfing", "pin_bar",
+        "fake_breakout", "trap_setup", "momentum_3_candle", "rsi_14",
+        "liquidity_sweep", "breakout_retest", "five_candle_pattern",
+    ]
+    strategy_alignment = {
+        name: {"buy": bool(buy), "sell": bool(sell)}
+        for name, buy, sell in zip(strategy_names, buy_flags, sell_flags)
+    }
     buy_score = sum(bool(x) for x in buy_flags)
     sell_score = sum(bool(x) for x in sell_flags)
 
@@ -215,6 +224,7 @@ def analyze_five_concepts(c5, c1):
             "resistance_zone": [resistance-tolerance/2, resistance+tolerance/2],
         },
         "checks": checks,
+        "strategy_alignment": strategy_alignment,
         "structural_confirmation": {
             "confirmed": bullish_structure or bearish_structure,
             "state": structural_state,
