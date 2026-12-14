@@ -3,7 +3,7 @@
 Uses 5m structure and fully closed 1m candles. Signals require aligned
 confluence; a single indicator or candle pattern cannot trigger a trade.
 """
-from statistics import mean
+from statistics import mean, pstdev
 
 
 def _ema(values, period):
@@ -30,6 +30,33 @@ def _rsi(closes, period=14):
     return 100.0 - (100.0 / (1.0 + rs))
 
 
+
+def _macd(closes, fast=12, slow=26, signal_period=9):
+    """Return standard MACD line and signal line; display-only diagnostic."""
+    if len(closes) < slow + signal_period - 1:
+        return None, None
+    macd_values = []
+    for end in range(slow, len(closes) + 1):
+        window = closes[:end]
+        fast_ema = _ema(window, fast)
+        slow_ema = _ema(window, slow)
+        if fast_ema is not None and slow_ema is not None:
+            macd_values.append(fast_ema - slow_ema)
+    if len(macd_values) < signal_period:
+        return macd_values[-1] if macd_values else None, None
+    return macd_values[-1], _ema(macd_values, signal_period)
+
+
+def _bollinger(closes, period=20, deviations=2):
+    """Return 20-period Bollinger levels; display-only diagnostic."""
+    if len(closes) < period:
+        return None
+    window = closes[-period:]
+    middle = mean(window)
+    width = deviations * pstdev(window)
+    return {"upper": middle + width, "middle": middle, "lower": middle - width}
+
+
 def _candle(row):
     return tuple(float(row[k]) for k in ("open", "high", "low", "close"))
 
@@ -54,6 +81,17 @@ def analyze_five_concepts(c5, c1):
     ema9 = _ema(closes, 9)
     ema21 = _ema(closes, 21)
     rsi = _rsi(closes, 14)
+    # Additional indicators are diagnostic-only: they do not affect the
+    # eleven-check score, conflict guard, structural filter, or signal.
+    all_closes = [float(x["close"]) for x in c1]
+    macd_line, macd_signal = _macd(all_closes)
+    bollinger = _bollinger(all_closes, 20, 2)
+    macd_state = ("BULLISH" if macd_line is not None and macd_signal is not None and macd_line > macd_signal
+                  else ("BEARISH" if macd_line is not None and macd_signal is not None and macd_line < macd_signal
+                        else "WARMING UP"))
+    bollinger_state = ("ABOVE UPPER BAND" if bollinger and cl > bollinger["upper"]
+                       else ("BELOW LOWER BAND" if bollinger and cl < bollinger["lower"]
+                             else ("INSIDE BANDS" if bollinger else "WARMING UP")))
 
     body = abs(cl-o)
     candle_range = max(h-lo, 1e-12)
@@ -138,6 +176,8 @@ def analyze_five_concepts(c5, c1):
         "liquidity_sweep": "LOW SWEEP" if sweep_low else ("HIGH SWEEP" if sweep_high else "NONE"),
         "breakout_retest": "BULLISH RETEST" if breakout_retest_buy else ("BEARISH RETEST" if breakout_retest_sell else "NONE"),
         "five_candle_pattern": "BULLISH SEQUENCE" if bullish_sequence else ("BEARISH SEQUENCE" if bearish_sequence else "NONE"),
+        "macd_12_26_9_display_only": macd_state,
+        "bollinger_20_2_display_only": bollinger_state,
     }
 
     buy_flags = [sr_buy, ema_bull, bullish_engulf, bullish_pin, fake_buy, trap_buy,
