@@ -57,6 +57,92 @@ def _bollinger(closes, period=20, deviations=2):
     return {"upper": middle + width, "middle": middle, "lower": middle - width}
 
 
+
+
+def _volume_oscillator(candles, short_period=5, long_period=20):
+    """Return volume oscillator diagnostics; None when the feed has no usable volume."""
+    if len(candles) < long_period + 1:
+        return {"available": False, "reason": "Need at least 21 volume bars"}
+    try:
+        volumes = [float(row["volume"]) for row in candles[-(long_period + 1):]]
+    except (KeyError, TypeError, ValueError):
+        return {"available": False, "reason": "Volume is not supplied by the market-data feed"}
+    if any(value < 0 for value in volumes):
+        return {"available": False, "reason": "Invalid negative volume value"}
+
+    previous = volumes[:-1]
+    current = volumes[1:]
+    previous_long = mean(previous[-long_period:])
+    current_long = mean(current[-long_period:])
+    previous_short = mean(previous[-short_period:])
+    current_short = mean(current[-short_period:])
+    if previous_long <= 0 or current_long <= 0:
+        return {"available": False, "reason": "Volume average is zero"}
+
+    previous_vo = ((previous_short - previous_long) / previous_long) * 100.0
+    current_vo = ((current_short - current_long) / current_long) * 100.0
+    return {
+        "available": True,
+        "short_period": short_period,
+        "long_period": long_period,
+        "value": round(current_vo, 2),
+        "previous_value": round(previous_vo, 2),
+        "rising": current_vo > previous_vo,
+        "above_zero": current_vo > 0,
+        "confirmed": current_vo > 0 and current_vo > previous_vo,
+    }
+
+
+def _volume_price_action_trend(c5, trigger_candles):
+    """Require aligned 5m trend, closed-candle price action and rising positive volume."""
+    if len(c5) < 12 or len(trigger_candles) < 21:
+        return {"ready": False, "confirmed": False, "reason": "Insufficient trend/volume history"}
+
+    trend_closes = [float(row["close"]) for row in c5]
+    ema5 = _ema(trend_closes, 5)
+    ema9 = _ema(trend_closes, 9)
+    old_swings = c5[-11:-6]
+    new_swings = c5[-6:-1]
+    higher_high = max(float(row["high"]) for row in new_swings) > max(float(row["high"]) for row in old_swings)
+    higher_low = min(float(row["low"]) for row in new_swings) > min(float(row["low"]) for row in old_swings)
+    lower_high = max(float(row["high"]) for row in new_swings) < max(float(row["high"]) for row in old_swings)
+    lower_low = min(float(row["low"]) for row in new_swings) < min(float(row["low"]) for row in old_swings)
+    trend = "BULLISH" if ema5 > ema9 and higher_high and higher_low else (
+        "BEARISH" if ema5 < ema9 and lower_high and lower_low else "UNCLEAR"
+    )
+
+    last = trigger_candles[-1]
+    previous = trigger_candles[-2]
+    candle_open = float(last["open"])
+    candle_close = float(last["close"])
+    candle_high = float(last["high"])
+    candle_low = float(last["low"])
+    candle_range = max(candle_high - candle_low, 1e-12)
+    body_ratio = abs(candle_close - candle_open) / candle_range
+    price_action = "BULLISH" if (
+        candle_close > candle_open and candle_close > float(previous["close"]) and body_ratio >= 0.45
+    ) else ("BEARISH" if (
+        candle_close < candle_open and candle_close < float(previous["close"]) and body_ratio >= 0.45
+    ) else "UNCLEAR")
+
+    volume = _volume_oscillator(trigger_candles)
+    buy_confirmed = trend == "BULLISH" and price_action == "BULLISH" and volume.get("confirmed", False)
+    sell_confirmed = trend == "BEARISH" and price_action == "BEARISH" and volume.get("confirmed", False)
+    return {
+        "ready": True,
+        "confirmed": buy_confirmed or sell_confirmed,
+        "direction": "BUY" if buy_confirmed else ("SELL" if sell_confirmed else "WAIT"),
+        "trend_5m": trend,
+        "price_action": price_action,
+        "body_ratio": round(body_ratio, 3),
+        "volume_oscillator": volume,
+        "rules": {
+            "trend": "5m EMA 5/9 and swing structure agree",
+            "price_action": "Latest fully closed trigger candle body >=45% and closes in direction",
+            "volume": "5/20 volume oscillator is above zero and rising",
+        },
+    }
+
 def _candle(row):
     return tuple(float(row[k]) for k in ("open", "high", "low", "close"))
 
@@ -216,8 +302,10 @@ def analyze_five_concepts(c5, c1):
     buy_structural_confirmed = bullish_structure and buy_anchor
     sell_structural_confirmed = bearish_structure and sell_anchor
     conflict = buy_score >= 3 and sell_score >= 3
+    confirmation_filter = _volume_price_action_trend(c5, c1)
     diagnostics = {
         "ready": True,
+        "volume_price_action_trend": confirmation_filter,
         "levels": {
             "support": support, "resistance": resistance, "tolerance": tolerance,
             "support_zone": [support-tolerance/2, support+tolerance/2],
@@ -242,7 +330,11 @@ def analyze_five_concepts(c5, c1):
     if conflict:
         return None, 0, ["Conflicting bullish and bearish confirmations; WAIT"], diagnostics
     if buy_score >= 3 and buy_score > sell_score:
-        return "BUY", min(99, round(buy_score/11*100)), ["Bullish confirmations: " + str(buy_score) + "/11", "Structural confirmation present"], diagnostics
+        if confirmation_filter.get("direction") != "BUY":
+            return None, 0, ["Base BUY setup blocked: Volume + Price Action + 5m Trend not fully aligned"], diagnostics
+        return "BUY", min(99, round(buy_score/11*100)), ["Bullish confirmations: " + str(buy_score) + "/11", "Volume + Price Action + 5m Trend confirmed"], diagnostics
     if sell_score >= 3 and sell_score > buy_score:
-        return "SELL", min(99, round(sell_score/11*100)), ["Bearish confirmations: " + str(sell_score) + "/11", "Structural confirmation present"], diagnostics
+        if confirmation_filter.get("direction") != "SELL":
+            return None, 0, ["Base SELL setup blocked: Volume + Price Action + 5m Trend not fully aligned"], diagnostics
+        return "SELL", min(99, round(sell_score/11*100)), ["Bearish confirmations: " + str(sell_score) + "/11", "Volume + Price Action + 5m Trend confirmed"], diagnostics
     return None, 0, ["Insufficient aligned confirmations; WAIT", "BUY " + str(buy_score) + "/11 · SELL " + str(sell_score) + "/11"], diagnostics

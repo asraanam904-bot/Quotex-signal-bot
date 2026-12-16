@@ -168,7 +168,7 @@ overflow-wrap:anywhere
 
 <div class="sub">
 <span class="pulse"></span>
-REAL MARKET ONLY • OTCharts candles • Signal-only
+REAL MARKET + OTC • Signal-only
 </div>
 
 </div>
@@ -176,7 +176,7 @@ REAL MARKET ONLY • OTCharts candles • Signal-only
 
 <div class="card">
 
-<div class="entry" style="margin:0 0 10px">🌍 REAL MARKET ONLY</div>
+<div class="market-tabs"><button type="button" id="realTab" class="market-btn active" onclick="setMarket('real')">REAL MARKET</button><button type="button" id="otcTab" class="market-btn" onclick="setMarket('otc')">OTC ALL PAIRS</button></div>
 <div class="controls">
 
 <input
@@ -264,7 +264,7 @@ Automatic pair scanning ON
 
 ⚠️ This is a decision-aid signal engine, not a guarantee.
 No strategy can honestly guarantee a win rate.
-Real Market only: four open pairs scanned every minute. 1-minute mode uses 1m trigger candles with locally aggregated closed 5m context; 5-minute mode uses 5m context and trigger. Signals are manual decision aids only; no automatic trade execution.
+Real Market scans four open pairs automatically every minute. OTC mode scans all currently open OTC pairs together when you press Analyze Now; manual scan protects the provider request quota. Signals are manual decision aids only; no automatic trade execution.
 
 </div>
 
@@ -274,7 +274,8 @@ Real Market only: four open pairs scanned every minute. 1-minute mode uses 1m tr
 <script>
 
 let timer;
-const selectedMarket = 'real';
+let selectedMarket = 'real';
+function setMarket(market){selectedMarket=market;document.getElementById('realTab').classList.toggle('active',market==='real');document.getElementById('otcTab').classList.toggle('active',market==='otc');document.getElementById('pair').textContent=market==='otc'?'All open OTC pairs will be scanned together':'Four Real Market pairs scanned automatically';document.getElementById('score').textContent=market==='otc'?'Manual all-pairs OTC scan':'Ready';document.getElementById('sig').textContent='⚪';document.getElementById('why').innerHTML='';document.getElementById('alignment').style.display='none';}
 
 
 /* TIMEFRAME */
@@ -443,39 +444,6 @@ return;
 }
 
 
-function alignmentHtml(concepts){
- if(!concepts) return "";
- const structure=concepts.structural_confirmation||{};
- const state=structure.state||"NOT CONFIRMED";
- const buy=Number(concepts.buy_confirmations||0);
- const sell=Number(concepts.sell_confirmations||0);
- const buyAligned=structure.buy_aligned ? "YES" : "NO";
- const sellAligned=structure.sell_aligned ? "YES" : "NO";
- const checks=concepts.checks||{};
- const strategyAlignment=concepts.strategy_alignment||{};
- const strategyLabels=[
-  ["support_resistance","Support & Resistance"],["ema_9_21","EMA 9 & EMA 21"],
-  ["engulfing","Engulfing"],["pin_bar","Pin Bar"],["fake_breakout","Fake Breakout"],
-  ["trap_setup","Trap Setup"],["momentum_3_candle","Momentum"],["rsi_14","RSI 14"],
-  ["liquidity_sweep","Liquidity Sweep"],["breakout_retest","Breakout + Retest"],
-  ["five_candle_pattern","5-Candle Pattern"]
- ];
- const strategyRows=strategyLabels.map(function(item){
-  const status=strategyAlignment[item[0]]||{};
-  return "<div class='row'><span><b>"+item[1]+"</b></span><span>BUY <b>"+(status.buy?"YES":"NO")+"</b> · SELL <b>"+(status.sell?"YES":"NO")+"</b></span></div>";
- }).join("");
- const macd=checks.macd_12_26_9_display_only||"WARMING UP";
- const bands=checks.bollinger_20_2_display_only||"WARMING UP";
- return "<b>11-STRATEGY ALIGNMENT</b><br>"+
- "🟢 BUY aligned: <b>"+buy+"/11</b> · Structural: <b>"+buyAligned+"</b><br>"+
- "🔴 SELL aligned: <b>"+sell+"/11</b> · Structural: <b>"+sellAligned+"</b><br>"+
- "Structure: <b>"+escapeHtml(state)+"</b><br>"+
- "<b>Individual strategy status</b>"+strategyRows+"<br>"+
- "<b>Extra indicators (display only)</b><br>"+
- "MACD (12,26,9): <b>"+escapeHtml(macd)+"</b><br>"+
- "Bollinger (20,2): <b>"+escapeHtml(bands)+"</b>";
-}
-
 /* STRONGEST SIGNAL */
 
 const s =
@@ -487,7 +455,7 @@ d.signals.length
 
 if(!s){
 
-document.getElementById("why").innerHTML = (d.pair_status || []).slice(0,5).map(function(p){ return `<div class="row"><span>${p.symbol} · Closed close: ${p.close_price ?? "N/A"}<br>${(p.reasons || ["No qualifying setup"]).join(" · ")}<br>${alignmentHtml(p.concepts)}</span><span class="yes">✓</span></div>`; }).join("");
+document.getElementById("why").innerHTML = (d.pair_status || []).filter(function(p){return p.signal==="BUY"||p.signal==="SELL";}).map(function(p){return "<div class=\"row\"><b>"+escapeHtml(p.symbol)+"</b><b>"+p.signal+"</b></div>";}).join("") || "No BUY/SELL signals. WAIT.";
 document.getElementById("alignment").style.display="none";
 
 document.getElementById("sig").textContent =
@@ -558,46 +526,18 @@ document.getElementById("sig").textContent =
 /* SCORE */
 
 document.getElementById("score").textContent = s.symbol + " • " + (d.interval || interval) + " • expiry " + (s.expiry || d.expiry || "") + " • Closed candle close: " + (s.close_price ?? s.price ?? "N/A");
-document.getElementById("alignment").innerHTML = alignmentHtml(s.concepts);
-document.getElementById("alignment").style.display = s.concepts ? "block" : "none";
+document.getElementById("alignment").style.display = "none";
 
 
 /* AUTO PAIR */
 
-document.getElementById("pair").textContent =
-"🤖 4 Real Market pairs scanned • strongest: "
-+
-s.symbol
-+
-" • "
-+
-(d.active_pairs_this_scan || []).join(" • ");
+document.getElementById("pair").textContent = "Scanned " + (d.scanned_pairs || []).length + " " + (selectedMarket==="otc"?"OTC":"Real Market") + " pairs";
 
 
 /* REASONS */
 
-document.getElementById("why").innerHTML =
+document.getElementById("why").innerHTML = (d.pair_status || []).filter(function(p){return p.signal==="BUY"||p.signal==="SELL";}).map(function(p){return "<div class=\"row\"><b>"+escapeHtml(p.symbol)+"</b><b>"+p.signal+" · "+(p.expiry||d.expiry||"")+"</b></div>";}).join("") || "No BUY/SELL signals. WAIT.";
 
-(s && s.reasons
-? s.reasons
-: ["No clear setup — WAIT"])
-
-.map(function(x){
-
-return `
-<div class="row">
-
-<span>${x}</span>
-
-<span class="yes">
-✓
-</span>
-
-</div>
-`;
-
-})
-.join("");
 
 
 }
@@ -751,7 +691,7 @@ document
 "change",
 function(){
  updateCountdown();
- run();
+ if(selectedMarket === "real") run();
 }
 );
 
@@ -787,7 +727,7 @@ Math.floor(Date.now()/1000);
 
 /* New candle closed */
 
-if(u % sec <= 1){
+if(u % sec <= 1 && selectedMarket === "real"){
 
 run();
 
