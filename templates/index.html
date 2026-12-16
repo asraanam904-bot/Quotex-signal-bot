@@ -444,39 +444,6 @@ return;
 }
 
 
-function alignmentHtml(concepts){
- if(!concepts) return "";
- const structure=concepts.structural_confirmation||{};
- const state=structure.state||"NOT CONFIRMED";
- const buy=Number(concepts.buy_confirmations||0);
- const sell=Number(concepts.sell_confirmations||0);
- const buyAligned=structure.buy_aligned ? "YES" : "NO";
- const sellAligned=structure.sell_aligned ? "YES" : "NO";
- const checks=concepts.checks||{};
- const strategyAlignment=concepts.strategy_alignment||{};
- const strategyLabels=[
-  ["support_resistance","Support & Resistance"],["ema_9_21","EMA 9 & EMA 21"],
-  ["engulfing","Engulfing"],["pin_bar","Pin Bar"],["fake_breakout","Fake Breakout"],
-  ["trap_setup","Trap Setup"],["momentum_3_candle","Momentum"],["rsi_14","RSI 14"],
-  ["liquidity_sweep","Liquidity Sweep"],["breakout_retest","Breakout + Retest"],
-  ["five_candle_pattern","5-Candle Pattern"]
- ];
- const strategyRows=strategyLabels.map(function(item){
-  const status=strategyAlignment[item[0]]||{};
-  return "<div class='row'><span><b>"+item[1]+"</b></span><span>BUY <b>"+(status.buy?"YES":"NO")+"</b> · SELL <b>"+(status.sell?"YES":"NO")+"</b></span></div>";
- }).join("");
- const macd=checks.macd_12_26_9_display_only||"WARMING UP";
- const bands=checks.bollinger_20_2_display_only||"WARMING UP";
- return "<b>11-STRATEGY ALIGNMENT</b><br>"+
- "🟢 BUY aligned: <b>"+buy+"/11</b> · Structural: <b>"+buyAligned+"</b><br>"+
- "🔴 SELL aligned: <b>"+sell+"/11</b> · Structural: <b>"+sellAligned+"</b><br>"+
- "Structure: <b>"+escapeHtml(state)+"</b><br>"+
- "<b>Individual strategy status</b>"+strategyRows+"<br>"+
- "<b>Extra indicators (display only)</b><br>"+
- "MACD (12,26,9): <b>"+escapeHtml(macd)+"</b><br>"+
- "Bollinger (20,2): <b>"+escapeHtml(bands)+"</b>";
-}
-
 /* STRONGEST SIGNAL */
 
 const s =
@@ -724,7 +691,7 @@ document
 "change",
 function(){
  updateCountdown();
- run();
+ if(selectedMarket === "real") run();
 }
 );
 
@@ -760,7 +727,7 @@ Math.floor(Date.now()/1000);
 
 /* New candle closed */
 
-if(u % sec <= 1){
+if(u % sec <= 1 && selectedMarket === "real"){
 
 run();
 
