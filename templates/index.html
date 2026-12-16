@@ -236,13 +236,6 @@ Automatic pair scanning ON
 
 </div>
 
-<div class="card" id="liveSnapshotCard">
-  <div style="font-weight:800;margin-bottom:6px">📡 Live Quotex Data Snapshot</div>
-  <div id="liveSnapshotStatus" class="warn">Waiting for next selected-timeframe scan…</div>
-  <button type="button" onclick="copyLiveSnapshot()" style="margin-top:10px">COPY LIVE DATA</button>
-  <pre id="liveSnapshotJson" style="white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;font-size:11px;color:#aebbd2"></pre>
-</div>
-
 <div class="card">
   <div style="font-weight:800;margin-bottom:6px">📰 Forex Factory News Monitor</div>
   <div id="newsStatus" class="warn">Checking economic calendar…</div>
@@ -274,7 +267,6 @@ All currently open Real Market pairs are scanned automatically every minute. Sig
 <script>
 
 let timer;
-let selectedMarket = 'real';
 const selectedMarket = 'real';
 
 /* TIMEFRAME */
@@ -356,19 +348,6 @@ label(tf)+
 }
 
 
-function copyLiveSnapshot(){
- const text=document.getElementById("liveSnapshotJson").textContent;
- const status=document.getElementById("liveSnapshotStatus");
- if(!text){status.textContent="No live snapshot yet.";return;}
- if(navigator.clipboard && navigator.clipboard.writeText){
-  navigator.clipboard.writeText(text).then(function(){
-   status.textContent="Live data copied. Paste it into ChatGPT.";
-  }).catch(function(){status.textContent="Select and copy the JSON shown below.";});
- }else{
-  status.textContent="Select and copy the JSON shown below.";
- }
-}
-
 function escapeHtml(value){
  return String(value).replace(/[&<>"']/g,function(ch){
   return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch];
@@ -421,14 +400,6 @@ cache:"no-store"
 
 const d =
 await r.json();
-if(d.live_snapshot){
-  document.getElementById("liveSnapshotJson").textContent = JSON.stringify(d.live_snapshot, null, 2);
-  document.getElementById("liveSnapshotStatus").textContent =
-    "Captured " + (d.live_snapshot.pairs || []).length + " Real Market pair(s) · " +
-    new Date(d.live_snapshot.captured_at_utc).toLocaleTimeString() + " · OTCharts LIVE";
-}
-
-
 if(d.error){
 
 document.getElementById("sig").textContent = "⚠️";
@@ -467,9 +438,7 @@ d.message ||
 
 
 document.getElementById("pair").textContent =
-"Scanned 4 Real Market pairs: "
-+
-(d.scanned_pairs || []).join(" • ");
+"Scanned " + (d.scanned_pairs || []).length + " Real Market pairs: " + (d.scanned_pairs || []).join(" • ");
 
 const scanErrors = (d.pair_errors && d.pair_errors.length ? d.pair_errors : (d.errors || [])).concat(
   (d.pair_status || []).filter(function(item){ return item.signal === "DATA ERROR"; })
