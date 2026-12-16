@@ -833,22 +833,29 @@ def scan():
             pair_status.append({"symbol": symbol, "signal": "NO TRADE", "score": 0,
                                 "reasons": ["Data unavailable: " + str(e)]})
 
+    # Historical accuracy ranking is deliberately not fabricated. Until a
+    # same-engine chronological test set with >=20 decisive trades is cached,
+    # each signal remains UNRANKED. Live score is not historical accuracy.
+    for row in results:
+        row["rank_status"] = "UNRANKED"
+        row["test_win_rate_percent"] = None
+        row["test_decisive_trades"] = 0
     results.sort(key=lambda row: row.get("score", 0), reverse=True)
-    top_result = results[:1]
+    top_result = results
     message = (
-        "All open Real Market pairs scanned. Strongest qualifying setup selected."
+        "All open Real Market pairs scanned. Signals are ordered by live setup score; historical accuracy ranking is pending validated test data."
         if top_result else
         ("Data unavailable for one or more pairs; check errors below." if errors
          else "All open Real Market pairs scanned. No qualifying setup — NO TRADE.")
     )
     response = {
-        "market": market_label, "market_open": True, "otc": market == "otc",
+        "market": market_label, "market_open": True, "otc": False,
         "interval": interval, "scanned_pairs": active_pairs,
         "active_pairs_this_scan": active_pairs, "signals": top_result,
         "all_signal_count": len(results), "pair_status": pair_status,
         "errors": errors, "pair_errors": errors, "count": len(top_result),
         "current_time_ist": india_time_string(), "timezone": "UTC+05:30",
-        "display_limit": 1, "signal_basis": "LATEST FULLY CLOSED " + interval + " CANDLE",
+        "display_limit": len(top_result), "signal_basis": "LATEST FULLY CLOSED " + interval + " CANDLE",
         "entry": "NEXT 1-MINUTE CANDLE" if interval == "1min" else "NEXT 5-MINUTE CANDLE",
         "expiry": "1 MINUTE" if interval == "1min" else "5 MINUTES",
         "analysis_timeframe": interval, "one_signal_per_closed_candle": True,
