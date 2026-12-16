@@ -168,7 +168,7 @@ overflow-wrap:anywhere
 
 <div class="sub">
 <span class="pulse"></span>
-REAL MARKET + OTC • Signal-only
+REAL MARKET ONLY • Signal-only
 </div>
 
 </div>
@@ -176,7 +176,7 @@ REAL MARKET + OTC • Signal-only
 
 <div class="card">
 
-<div class="market-tabs"><button type="button" id="realTab" class="market-btn active" onclick="setMarket('real')">REAL MARKET</button><button type="button" id="otcTab" class="market-btn" onclick="setMarket('otc')">OTC ALL PAIRS</button></div>
+
 <div class="controls">
 
 <input
@@ -264,7 +264,7 @@ Automatic pair scanning ON
 
 ⚠️ This is a decision-aid signal engine, not a guarantee.
 No strategy can honestly guarantee a win rate.
-Real Market scans four open pairs automatically every minute. OTC mode scans all currently open OTC pairs together when you press Analyze Now; manual scan protects the provider request quota. Signals are manual decision aids only; no automatic trade execution.
+Real Market scans every open instrument reported by OTCharts automatically. Signals are manual decision aids only; no automatic trade execution.
 
 </div>
 
@@ -274,8 +274,6 @@ Real Market scans four open pairs automatically every minute. OTC mode scans all
 <script>
 
 let timer;
-let selectedMarket = 'real';
-function setMarket(market){selectedMarket=market;document.getElementById('realTab').classList.toggle('active',market==='real');document.getElementById('otcTab').classList.toggle('active',market==='otc');document.getElementById('pair').textContent=market==='otc'?'All open OTC pairs will be scanned together':'Four Real Market pairs scanned automatically';document.getElementById('score').textContent=market==='otc'?'Manual all-pairs OTC scan':'Ready';document.getElementById('sig').textContent='⚪';document.getElementById('why').innerHTML='';document.getElementById('alignment').style.display='none';}
 
 
 /* TIMEFRAME */
@@ -412,7 +410,7 @@ try{
 
 const r =
 await fetch(
-"/api/scan?market="+encodeURIComponent(selectedMarket)+"&interval="
+"/api/scan?market=real&interval="
 +encodeURIComponent(interval),
 {
 cache:"no-store"
@@ -468,7 +466,7 @@ d.message ||
 
 
 document.getElementById("pair").textContent =
-"Scanned 4 Real Market pairs: "
+"Scanned " + (d.scanned_pairs || []).length + " Real Market pairs: "
 +
 (d.scanned_pairs || []).join(" • ");
 
@@ -531,7 +529,7 @@ document.getElementById("alignment").style.display = "none";
 
 /* AUTO PAIR */
 
-document.getElementById("pair").textContent = "Scanned " + (d.scanned_pairs || []).length + " " + (selectedMarket==="otc"?"OTC":"Real Market") + " pairs";
+document.getElementById("pair").textContent = "Scanned " + (d.scanned_pairs || []).length + " " + "Real Market" + " pairs";
 
 
 /* REASONS */
@@ -727,7 +725,7 @@ Math.floor(Date.now()/1000);
 
 /* New candle closed */
 
-if(u % sec <= 1 && selectedMarket === "real"){
+if(u % sec <= 1){
 
 run();
 

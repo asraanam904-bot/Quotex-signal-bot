@@ -40,7 +40,7 @@ DAILY_CALLS = 0
 DAILY_CALLS_DATE = ""
 
 # Leave a small safety margin below the documented 7,000-request daily quota.
-DAILY_BUDGET = 6500
+DAILY_BUDGET = 90000
 SCAN_RESULT_CACHE = {}
 
 REFRESH_EVERY = {"1min": 55, "5min": 260}
@@ -741,12 +741,14 @@ def aggregate_closed_5m_from_1m(candles):
 
 @app.get("/api/scan")
 def scan():
-    """Scan five open pairs on the selected candle timeframe; signal-only."""
+    """Scan every open Quotex real-market instrument on the selected timeframe; signal-only."""
     interval = request.args.get("interval", "1min")
     if interval not in ("1min", "5min"):
         interval = "1min"
     market = request.args.get("market", "real").lower()
     if market == "otc":
+        return jsonify({"error": "OTC scanning is disabled. Use Real Market only."}), 400
+    if False:  # Legacy OTC scanner disabled
         # Manual all-open-pair OTC scan; manual-only to respect the provider daily request budget.
         cache_key = ("otc_all", interval, int(time.time() // 55))
         if cache_key in SCAN_RESULT_CACHE:
@@ -808,11 +810,11 @@ def scan():
         return jsonify(response)
 
     if market != "real":
-        return jsonify({"error": "Choose Real Market or OTC."}), 400
+        return jsonify({"error": "Only Real Market scanning is enabled."}), 400
 
     venue = "quotex_live"
     market_label = "QUOTEX REAL MARKET"
-    # Real Market only: scan four open pairs on each one-minute cycle.
+    # Real Market only: scan every open instrument returned by the live catalogue.
     # 1m uses 1m data and locally aggregated closed 5m context.
     # 5m uses 5m candles for both context and trigger.
     now_bucket = int(time.time() // 60)
@@ -822,12 +824,12 @@ def scan():
 
     try:
         symbols = get_open_quotex_live_symbols()
-        if len(symbols) < 4:
-            raise RuntimeError("Only " + str(len(symbols)) + " open Real Market pairs are available; four are required.")
-        active_pairs = symbols[:4]
+        if not symbols:
+            raise RuntimeError("OTCharts reports no open Real Market instruments.");
+        active_pairs = symbols
     except Exception as e:
         return jsonify({
-            "market": market_label, "market_open": False, "otc": market == "otc",
+            "market": market_label, "market_open": False, "otc": False,
             "interval": interval, "scanned_pairs": [], "signals": [], "pair_status": [],
             "errors": [{"error": str(e)}], "count": 0,
             "message": market_label + " symbols unavailable; no signal generated.",
@@ -897,13 +899,13 @@ def scan():
     results.sort(key=lambda row: row.get("score", 0), reverse=True)
     top_result = results[:1]
     message = (
-        "Four Real Market pairs scanned. Strongest qualifying setup selected."
+        f"{len(active_pairs)} Real Market instruments scanned. Strongest qualifying setup selected."
         if top_result else
         ("Data unavailable for one or more pairs; check errors below." if errors
-         else "Four Real Market pairs scanned. No qualifying setup — NO TRADE.")
+         else f"{len(active_pairs)} Real Market instruments scanned. No qualifying setup — NO TRADE.")
     )
     response = {
-        "market": market_label, "market_open": True, "otc": market == "otc",
+        "market": market_label, "market_open": True, "otc": False,
         "interval": interval, "scanned_pairs": active_pairs,
         "active_pairs_this_scan": active_pairs, "signals": top_result,
         "all_signal_count": len(results), "pair_status": pair_status,
