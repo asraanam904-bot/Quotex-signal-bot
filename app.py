@@ -727,12 +727,15 @@ def aggregate_closed_5m_from_1m(candles):
             continue
         if bucket + 300 > int(time.time()):
             continue
-        result.append({
+        aggregated = {
             "time": bucket, "open": float(rows[0]["open"]),
             "high": max(float(x["high"]) for x in rows),
             "low": min(float(x["low"]) for x in rows),
             "close": float(rows[-1]["close"])
-        })
+        }
+        if all(x.get("volume") is not None for x in rows):
+            aggregated["volume"] = sum(float(x["volume"]) for x in rows)
+        result.append(aggregated)
     return result
 
 
@@ -887,8 +890,13 @@ def parse_historical_candles(rows, interval):
             # Never include the currently forming candle in a historical replay.
             if stamp + sec > now_ts:
                 continue
-            parsed.append({"time": stamp, "open": f(item["open"]), "high": f(item["high"]),
-                           "low": f(item["low"]), "close": f(item["close"])})
+            row = {"time": stamp, "open": f(item["open"]), "high": f(item["high"]),
+                   "low": f(item["low"]), "close": f(item["close"])}
+            for volume_key in ("volume", "tick_volume", "tickVolume", "vol"):
+                if item.get(volume_key) is not None:
+                    row["volume"] = f(item[volume_key])
+                    break
+            parsed.append(row)
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
     parsed.sort(key=lambda x: x["time"])
