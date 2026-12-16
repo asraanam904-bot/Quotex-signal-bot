@@ -746,8 +746,69 @@ def scan():
     if interval not in ("1min", "5min"):
         interval = "1min"
     market = request.args.get("market", "real").lower()
+    if market == "otc":
+        # Manual all-open-pair OTC scan; manual-only to respect the provider daily request budget.
+        cache_key = ("otc_all", interval, int(time.time() // 55))
+        if cache_key in SCAN_RESULT_CACHE:
+            return jsonify(SCAN_RESULT_CACHE[cache_key])
+        try:
+            symbols = get_open_otc_symbols()
+        except Exception as e:
+            return jsonify({"error": str(e), "market": "QUOTEX OTC", "scanned_pairs": [], "signals": [], "pair_status": [], "message": "OTC catalogue unavailable; no signals generated."}), 502
+
+        def scan_one_otc(symbol):
+            try:
+                candles_1m = fetch_market_candles(symbol, "1min", venue="quotex")
+                candles_5m = fetch_market_candles(symbol, "5min", venue="quotex")
+                if len(candles_1m) < 40 or len(candles_5m) < 40:
+                    raise RuntimeError("Need at least 40 fresh closed candles on both 1m and 5m")
+                trigger = candles_1m if interval == "1min" else candles_5m
+                direction, score, setup, reasons = analyze_otc_strategy(candles_5m, trigger)
+                volume_ok = False
+                try:
+                    volumes = [float(row["volume"]) for row in trigger[-21:]]
+                    long_now = statistics.mean(volumes[-20:])
+                    long_prev = statistics.mean(volumes[:-1][-20:])
+                    if len(volumes) == 21 and long_now > 0 and long_prev > 0:
+                        vo_now = (statistics.mean(volumes[-5:]) - long_now) / long_now
+                        vo_prev = (statistics.mean(volumes[-6:-1]) - long_prev) / long_prev
+                        volume_ok = vo_now > 0 and vo_now > vo_prev
+                except (KeyError, TypeError, ValueError, ZeroDivisionError):
+                    volume_ok = False
+                if direction in ("BUY", "SELL") and not volume_ok:
+                    direction, score = "NO TRADE", 0
+                signal = direction if direction in ("BUY", "SELL") else "NO TRADE"
+                return {"symbol": symbol, "signal": signal, "score": score if signal != "NO TRADE" else 0,
+                        "close_price": trigger[-1]["close"], "setup": setup, "reasons": reasons,
+                        "timeframe": interval, "expiry": "1 MINUTE" if interval == "1min" else "5 MINUTES",
+                        "closed_candle_time": trigger[-1]["time"], "error": None}
+            except Exception as exc:
+                return {"symbol": symbol, "signal": "DATA ERROR", "score": 0, "reasons": ["Data unavailable"], "error": str(exc)}
+
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        rows = []
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            futures = [pool.submit(scan_one_otc, symbol) for symbol in symbols]
+            for future in as_completed(futures):
+                rows.append(future.result())
+        rows.sort(key=lambda item: item["symbol"])
+        signals = [row for row in rows if row["signal"] in ("BUY", "SELL")]
+        signals.sort(key=lambda item: item["score"], reverse=True)
+        errors = [{"symbol": row["symbol"], "error": row["error"]} for row in rows if row.get("error")]
+        response = {"market": "QUOTEX OTC", "otc": True, "market_open": True, "interval": interval,
+                    "scanned_pairs": symbols, "active_pairs_this_scan": symbols, "signals": signals,
+                    "all_signal_count": len(signals), "pair_status": rows, "errors": errors, "pair_errors": errors,
+                    "count": len(signals), "display_limit": len(signals), "signal_basis": "LATEST FULLY CLOSED CANDLES",
+                    "expiry": "1 MINUTE" if interval == "1min" else "5 MINUTES",
+                    "execution": "MANUAL_QUOTEX_ONLY", "scan_mode": "MANUAL_ALL_OPEN_OTC_PAIRS",
+                    "message": f"Scanned {len(symbols)} open OTC pairs. {len(signals)} directional signal(s); others are NO TRADE or data unavailable.",
+                    "current_time_ist": india_time_string(), "timezone": "UTC+05:30",
+                    "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET}}
+        SCAN_RESULT_CACHE[cache_key] = response
+        return jsonify(response)
+
     if market != "real":
-        return jsonify({"error": "OTC scanning is disabled. Real Market only."}), 400
+        return jsonify({"error": "Choose Real Market or OTC."}), 400
 
     venue = "quotex_live"
     market_label = "QUOTEX REAL MARKET"
