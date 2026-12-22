@@ -15,4 +15,6 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile application
-        run: python -m py_compile app.py research_strategies.py
+        run: python -m py_compile app.py research_strategies.py pdf_candlestick_5m.py test_pdf_candlestick_5m.py
+      - name: Run candlestick unit tests
+        run: python -m unittest -v test_pdf_candlestick_5m
