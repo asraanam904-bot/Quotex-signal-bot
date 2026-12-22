@@ -237,7 +237,7 @@ Automatic pair scanning ON
 </div>
 
 <div class="card" id="liveSnapshotCard">
-  <div style="font-weight:800;margin-bottom:6px">📡 Live Quotex Data Snapshot</div>
+  <div style="font-weight:800;margin-bottom:6px">📡 Real-market 5-minute candle snapshot</div>
   <div id="liveSnapshotStatus" class="warn">Waiting for next selected-timeframe scan…</div>
   <button type="button" onclick="copyLiveSnapshot()" style="margin-top:10px">COPY LIVE DATA</button>
   <pre id="liveSnapshotJson" style="white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;font-size:11px;color:#aebbd2"></pre>
@@ -280,7 +280,7 @@ let timer;
 
 function intervalSeconds(tf){
 
-return tf === "1min" ? 60 : 300;
+return 300;
 
 }
 
@@ -310,7 +310,7 @@ function updateCountdown(){
 const tf =
 document.getElementById("tf").value;
 
-const sec = 60;
+const sec = 300;
 
 const now =
 Math.floor(Date.now()/1000);
@@ -693,7 +693,7 @@ function(){
 }
 );
 
-// User can select the 1-minute or 5-minute dashboard.
+// Fixed configuration: 5-minute analysis and 5-minute expiry only.
 
 
 /* START */
@@ -717,7 +717,7 @@ updateCountdown();
 const tf =
 document.getElementById("tf").value;
 
-const sec = 60;
+const sec = 300;
 
 const u =
 Math.floor(Date.now()/1000);
