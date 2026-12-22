@@ -657,7 +657,7 @@ def choose_scan_pairs(interval, available_symbols=None):
     if not symbols:
         raise RuntimeError("No open Quotex OTC forex pairs")
     bucket = int(time.time() // interval_seconds(interval))
-    slots = min(1, len(symbols))  # OTC research lane: one rotating pair per 5m bucket
+    slots = min(8, len(symbols))  # Scan up to 8 pairs per market per 5m bucket
     start = bucket % len(symbols)
     return [symbols[(start + i) % len(symbols)] for i in range(slots)]
 
@@ -748,7 +748,7 @@ def scan():
     market = request.args.get("market", "real").lower()
     if market == "otc":
         # Separate OTC test lane: same PDF 5m engine and 5m expiry as Real Market.
-        # Rotate at most two OTC symbols per 5m bucket to protect provider quota.
+        # Scan up to eight OTC symbols per 5m bucket; keep OTC isolated from Real Market.
         bucket = int(time.time() // 300)
         cache_key = ("otc", "5min", bucket)
         if cache_key in SCAN_RESULT_CACHE:
@@ -786,7 +786,7 @@ def scan():
             "pair_status": rows, "errors": errors, "pair_errors": errors,
             "count": len(signals), "display_limit": len(signals),
             "signal_basis": "LATEST FULLY CLOSED 5M CANDLES",
-            "message": f"PDF 5m engine checked {len(active_pairs)} rotating OTC pair(s).",
+            "message": f"PDF 5m engine checked up to 8 rotating OTC pair(s); {len(active_pairs)} available this scan.",
             "live_snapshot": {"captured_at_utc": datetime.now(timezone.utc).isoformat(),
                 "pairs": snapshots},
             "execution": "MANUAL_SIGNAL_ONLY",
@@ -871,7 +871,7 @@ def scan():
         symbols = get_open_quotex_live_symbols()
         if not symbols:
             raise RuntimeError("OTCharts reports no open Real Market instruments.");
-        active_pairs = symbols
+        active_pairs = choose_scan_pairs("5min", symbols)
     except Exception as e:
         return jsonify({
             "market": market_label, "market_open": False, "otc": False,
@@ -937,10 +937,10 @@ def scan():
     results.sort(key=lambda row: row.get("score", 0), reverse=True)
     top_result = results[:1]
     message = (
-        f"{len(active_pairs)} Real Market instruments scanned. Strongest qualifying setup selected."
+        f"{len(active_pairs)} Real Market pairs scanned (maximum 8). Strongest qualifying setup selected."
         if top_result else
         ("Data unavailable for one or more pairs; check errors below." if errors
-         else f"{len(active_pairs)} Real Market instruments scanned. No qualifying setup — NO TRADE.")
+         else f"{len(active_pairs)} Real Market pairs scanned (maximum 8). No qualifying setup — NO TRADE.")
     )
     response = {
         "market": market_label, "market_open": True, "otc": False,
