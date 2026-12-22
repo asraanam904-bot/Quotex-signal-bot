@@ -177,6 +177,7 @@ REAL MARKET ONLY • Signal-only
 <div class="card">
 
 
+<div class="market-tabs"><button type="button" id="realTab" class="market-btn active" onclick="setMarket('real')">REAL MARKET</button><button type="button" id="otcTab" class="market-btn" onclick="setMarket('otc')">OTC TEST</button></div>
 <div class="controls">
 
 <input
@@ -254,7 +255,7 @@ Automatic pair scanning ON
 
 ⚠️ This is a decision-aid signal engine, not a guarantee.
 No strategy can honestly guarantee a win rate.
-Real Market scans every open instrument reported by OTCharts automatically. Signals are manual decision aids only; no automatic trade execution.
+Real Market and OTC are tested separately using the same PDF-based 5-minute candle engine and 5-minute expiry. OTC scans rotate a small number of pairs to protect the OTCharts request quota. Signals are manual decision aids only; no automatic trade execution.
 
 </div>
 
@@ -264,6 +265,15 @@ Real Market scans every open instrument reported by OTCharts automatically. Sign
 <script>
 
 let timer;
+let selectedMarket = "real";
+function setMarket(market){
+ selectedMarket = market === "otc" ? "otc" : "real";
+ document.getElementById("realTab").classList.toggle("active", selectedMarket === "real");
+ document.getElementById("otcTab").classList.toggle("active", selectedMarket === "otc");
+ document.querySelector(".top .sub").innerHTML = '<span class="pulse"></span>' + (selectedMarket === "real" ? "REAL MARKET" : "OTC TEST LANE") + " • PDF 5m / 5m expiry";
+ document.querySelector("#liveSnapshotCard div").textContent = selectedMarket === "real" ? "📡 Real-market 5-minute candle snapshot" : "📡 OTC 5-minute candle snapshot";
+ run();
+}
 
 
 /* TIMEFRAME */
@@ -392,7 +402,7 @@ try{
 
 const r =
 await fetch(
-"/api/scan?market=real&interval="
+"/api/scan?market="+encodeURIComponent(selectedMarket)+"&interval="
 +encodeURIComponent(interval),
 {
 cache:"no-store"
@@ -405,7 +415,7 @@ await r.json();
 if(d.live_snapshot){
   document.getElementById("liveSnapshotJson").textContent = JSON.stringify(d.live_snapshot, null, 2);
   document.getElementById("liveSnapshotStatus").textContent =
-    "Captured " + (d.live_snapshot.pairs || []).length + " Real Market pair(s) · " +
+     "Captured " + (d.live_snapshot.pairs || []).length + " " + (selectedMarket === "real" ? "Real Market" : "OTC") + " pair(s) · " +
     new Date(d.live_snapshot.captured_at_utc).toLocaleTimeString() + " · OTCharts LIVE";
 }
 
@@ -448,8 +458,7 @@ d.message ||
 
 
 document.getElementById("pair").textContent =
-"Scanned " + (d.scanned_pairs || []).length + " Real Market pairs: "
-+
+"Scanned " + (d.scanned_pairs || []).length + " " + (selectedMarket === "real" ? "Real Market" : "OTC") + " pairs: " +
 (d.scanned_pairs || []).join(" • ");
 
 const scanErrors = (d.pair_errors && d.pair_errors.length ? d.pair_errors : (d.errors || [])).concat(
@@ -511,7 +520,7 @@ document.getElementById("alignment").style.display = "none";
 
 /* AUTO PAIR */
 
-document.getElementById("pair").textContent = "Scanned " + (d.scanned_pairs || []).length + " " + "Real Market" + " pairs";
+document.getElementById("pair").textContent = "Scanned " + (d.scanned_pairs || []).length + " " + (selectedMarket === "real" ? "Real Market" : "OTC") + " pairs";
 
 
 /* REASONS */
