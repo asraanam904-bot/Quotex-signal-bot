@@ -41,7 +41,7 @@ DAILY_CALLS = 0
 DAILY_CALLS_DATE = ""
 
 # Leave a small safety margin below the documented 7,000-request daily quota.
-DAILY_BUDGET = 90000
+DAILY_BUDGET = 6800
 SCAN_RESULT_CACHE = {}
 
 REFRESH_EVERY = {"1min": 55, "5min": 260}
@@ -657,7 +657,7 @@ def choose_scan_pairs(interval, available_symbols=None):
     if not symbols:
         raise RuntimeError("No open Quotex OTC forex pairs")
     bucket = int(time.time() // interval_seconds(interval))
-    slots = min(2 if interval == "5min" else 1, len(symbols))
+    slots = min(1, len(symbols))  # OTC research lane: one rotating pair per 5m bucket
     start = bucket % len(symbols)
     return [symbols[(start + i) % len(symbols)] for i in range(slots)]
 
