@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 from research_strategies import compare_strategies, compare_liquidity_parameter_lab, strategy_confluence_pullback, strategy_real_market_price_action
 from real_market_strategies import strategy_real_market_confluence
 from five_concepts import analyze_five_concepts
+from pdf_candlestick_5m import analyze_5m_candlesticks, backtest_5m
 from news_calendar import check_news, refresh_calendar, status as news_status
 
 load_dotenv()
@@ -742,9 +743,8 @@ def aggregate_closed_5m_from_1m(candles):
 @app.get("/api/scan")
 def scan():
     """Scan every open Quotex real-market instrument on the selected timeframe; signal-only."""
-    interval = request.args.get("interval", "1min")
-    if interval not in ("1min", "5min"):
-        interval = "1min"
+    # Candidate engine is fixed to closed 5m candles and 5m expiry.
+    interval = "5min"
     market = request.args.get("market", "real").lower()
     if market == "otc":
         return jsonify({"error": "OTC scanning is disabled. Use Real Market only."}), 400
@@ -815,9 +815,8 @@ def scan():
     venue = "quotex_live"
     market_label = "QUOTEX REAL MARKET"
     # Real Market only: scan every open instrument returned by the live catalogue.
-    # 1m uses 1m data and locally aggregated closed 5m context.
-    # 5m uses 5m candles for both context and trigger.
-    now_bucket = int(time.time() // 60)
+    # Fixed 5m analysis and 5m expiry; do not fetch 1m candles.
+    now_bucket = int(time.time() // 300)
     cache_key = (market, interval, now_bucket)
     if cache_key in SCAN_RESULT_CACHE:
         return jsonify(SCAN_RESULT_CACHE[cache_key])
@@ -839,20 +838,13 @@ def scan():
     results, pair_status, errors, live_snapshots = [], [], [], []
     for symbol in active_pairs:
         try:
-            if interval == "1min":
-                candles_1m = fetch_market_candles(symbol, "1min", venue=venue)
-                candles_5m = aggregate_closed_5m_from_1m(candles_1m)
-                if len(candles_5m) < 12:
-                    raise RuntimeError("Not enough complete 5m context bars aggregated from 1m data.")
-                direction, score, reasons, diagnostics = analyze_five_concepts(candles_5m, candles_1m)
-                trigger_candles = candles_1m
-                price = candles_1m[-1]["close"]
-            else:
-                candles_5m = fetch_market_candles(symbol, "5min", venue=venue)
-                direction, score, reasons, diagnostics = analyze_five_concepts(candles_5m, candles_5m)
-                trigger_candles = candles_5m
-                candles_1m = []
-                price = candles_5m[-1]["close"]
+            candles_5m = fetch_market_candles(symbol, "5min", venue=venue)
+            if len(candles_5m) < 30:
+                raise RuntimeError("Need at least 30 fully closed 5-minute candles.")
+            direction, score, reasons = analyze_5m_candlesticks(candles_5m)
+            diagnostics = [{"pattern": reason} for reason in reasons]
+            candles_1m = []
+            price = candles_5m[-1]["close"]
 
             if market == "real":
                 news = check_news(symbol)
@@ -915,10 +907,10 @@ def scan():
         "entry": "NEXT 1-MINUTE CANDLE" if interval == "1min" else "NEXT 5-MINUTE CANDLE",
         "expiry": "1 MINUTE" if interval == "1min" else "5 MINUTES",
         "analysis_timeframe": interval, "one_signal_per_closed_candle": True,
-        "scan_cadence_seconds": 60,
+        "scan_cadence_seconds": 300,
         "live_snapshot": {
             "captured_at_utc": datetime.now(timezone.utc).isoformat(),
-            "venue": venue, "intervals": [interval], "pairs": live_snapshots
+            "venue": venue, "intervals": ["5min"], "pairs": live_snapshots
         },
         "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET},
         "message": message
@@ -1190,15 +1182,16 @@ def assistant_live_feed():
             bucket = int(time.time() // 60)
             symbol = symbols[bucket % len(symbols)]
 
-        candles_1m = fetch_market_candles(symbol, "1min", force_refresh=True, venue="quotex_live")
         candles_5m = fetch_market_candles(symbol, "5min", force_refresh=True, venue="quotex_live")
+        if len(candles_5m) < 30:
+            raise RuntimeError("Need at least 30 fully closed 5-minute candles.")
         news = check_news(symbol)
         if news.get("blocked"):
             signal, score, setup = "NO TRADE", 0, "Forex Factory news blackout"
             reasons = [news.get("reason", "News blackout active")]
         else:
-            signal, score, reasons = strategy_real_market_confluence(candles_5m, candles_1m)
-            setup = "Multi-strategy confluence" if signal in ("BUY", "SELL") else "Waiting for confirmation"
+            signal, score, reasons = analyze_5m_candlesticks(candles_5m)
+            setup = "PDF candlestick confirmation" if signal in ("BUY", "SELL") else "Waiting for confirmation"
             reasons = list(reasons or []) + ["Forex Factory high/medium impact news filter: CLEAR"]
 
         captured = datetime.now(timezone.utc).isoformat()
@@ -1208,16 +1201,15 @@ def assistant_live_feed():
             "venue": "quotex_live",
             "symbol": symbol,
             "captured_at_utc": captured,
-            "price": candles_1m[-1]["close"],
-            "intervals": ["1min", "5min"],
-            "candles_1m": candles_1m[-20:],
-            "candles_5m": candles_5m[-12:],
+            "price": candles_5m[-1]["close"],
+            "intervals": ["5min"],
+            "candles_5m": candles_5m[-30:],
             "signal": signal if signal in ("BUY", "SELL") else "NO TRADE",
             "score": score,
             "setup": setup,
             "reasons": reasons,
             "news": {"blocked": bool(news.get("blocked")), "reason": news.get("reason", "")},
-            "entry": "NEXT 1-MINUTE CANDLE",
+            "entry": "NEXT 5-MINUTE CANDLE",
             "expiry": "5 MINUTES",
             "execution": "MANUAL_QUOTEX_ONLY",
             "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET}
@@ -1244,16 +1236,20 @@ def real_price_action_backtest():
     symbol=request.args.get("symbol","EURUSD").strip().upper()
     try:
         limit=min(max(int(request.args.get("limit","5000")),100),5000)
-        candles1,gaps1=fetch_real_history(symbol,"1min",limit)
         candles5,gaps5=fetch_real_history(symbol,"5min",limit)
-        result=run_real_price_action_backtest(candles5,candles1)
+        result=backtest_5m(candles5)
+        if "error" in result:
+            return jsonify({"ok":False,"error":result["error"],"market":"QUOTEX REAL MARKET"}),422
         result.update({"ok":True,"market":"QUOTEX REAL MARKET","symbol":symbol,
-            "strategy":"5m HH/HL or LH/LL + 1m liquidity sweep/reclaim + displacement",
-            "expiry":"5 minutes (next 1m candle open to fifth 1m candle close)",
-            "candles":{"1min":len(candles1),"5min":len(candles5)},
-            "history_start_utc":datetime.fromtimestamp(candles1[0]["time"],timezone.utc).isoformat(),
-            "history_end_utc":datetime.fromtimestamp(candles1[-1]["time"],timezone.utc).isoformat(),
-            "provider_gaps":{"1min":gaps1,"5min":gaps5}})
+            "strategy":"PDF-based Japanese candlestick patterns; strict confirmation",
+            "timeframe":"5 minutes",
+            "expiry":"5 minutes (next 5m candle open to its close)",
+            "candles":{"5min":len(candles5)},
+            "history_start_utc":datetime.fromtimestamp(candles5[0]["time"],timezone.utc).isoformat(),
+            "history_end_utc":datetime.fromtimestamp(candles5[-1]["time"],timezone.utc).isoformat(),
+            "provider_gaps":{"5min":gaps5},
+            "payout_used":None,
+            "note":"Research-only candle replay; no payout assumed. Validate with untouched test split before any live use."})
         return jsonify(result)
     except (ValueError,RuntimeError,requests.RequestException) as e:
         return jsonify({"ok":False,"error":str(e),"market":"QUOTEX REAL MARKET"}),502

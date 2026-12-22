@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, research/otc-history-audit, research/strategy-lab-v1, research/confluence-pullback-v1]
+    branches: [main, research/otc-history-audit, research/strategy-lab-v1, research/confluence-pullback-v1, research/pdf-candlestick-5m-only]
 
 jobs:
   syntax:
@@ -15,4 +15,6 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile application
-        run: python -m py_compile app.py research_strategies.py
+        run: python -m py_compile app.py research_strategies.py pdf_candlestick_5m.py test_pdf_candlestick_5m.py
+      - name: Run candlestick unit tests
+        run: python -m unittest -v test_pdf_candlestick_5m
