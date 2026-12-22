@@ -815,9 +815,8 @@ def scan():
     venue = "quotex_live"
     market_label = "QUOTEX REAL MARKET"
     # Real Market only: scan every open instrument returned by the live catalogue.
-    # 1m uses 1m data and locally aggregated closed 5m context.
-    # 5m uses 5m candles for both context and trigger.
-    now_bucket = int(time.time() // 60)
+    # Fixed 5m analysis and 5m expiry; do not fetch 1m candles.
+    now_bucket = int(time.time() // 300)
     cache_key = (market, interval, now_bucket)
     if cache_key in SCAN_RESULT_CACHE:
         return jsonify(SCAN_RESULT_CACHE[cache_key])
@@ -908,10 +907,10 @@ def scan():
         "entry": "NEXT 1-MINUTE CANDLE" if interval == "1min" else "NEXT 5-MINUTE CANDLE",
         "expiry": "1 MINUTE" if interval == "1min" else "5 MINUTES",
         "analysis_timeframe": interval, "one_signal_per_closed_candle": True,
-        "scan_cadence_seconds": 60,
+        "scan_cadence_seconds": 300,
         "live_snapshot": {
             "captured_at_utc": datetime.now(timezone.utc).isoformat(),
-            "venue": venue, "intervals": [interval], "pairs": live_snapshots
+            "venue": venue, "intervals": ["5min"], "pairs": live_snapshots
         },
         "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET},
         "message": message
