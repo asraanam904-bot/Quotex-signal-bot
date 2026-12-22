@@ -747,7 +747,53 @@ def scan():
     interval = "5min"
     market = request.args.get("market", "real").lower()
     if market == "otc":
-        return jsonify({"error": "OTC scanning is disabled. Use Real Market only."}), 400
+        # Separate OTC test lane: same PDF 5m engine and 5m expiry as Real Market.
+        # Rotate at most two OTC symbols per 5m bucket to protect provider quota.
+        bucket = int(time.time() // 300)
+        cache_key = ("otc", "5min", bucket)
+        if cache_key in SCAN_RESULT_CACHE:
+            return jsonify(SCAN_RESULT_CACHE[cache_key])
+        try:
+            symbols = get_open_otc_symbols()
+            active_pairs = choose_scan_pairs("5min", symbols)
+        except Exception as e:
+            return jsonify({"error": str(e), "market": "QUOTEX OTC",
+                "scanned_pairs": [], "signals": [], "pair_status": [],
+                "message": "OTC catalogue unavailable; no signals generated."}), 502
+        rows, snapshots, errors = [], [], []
+        for symbol in active_pairs:
+            try:
+                candles_5m = fetch_market_candles(symbol, "5min", venue="quotex")
+                direction, score, reasons = analyze_5m_candlesticks(candles_5m)
+                signal = direction if direction in ("BUY", "SELL") else "NO TRADE"
+                row = {"symbol": symbol, "signal": signal, "score": score if signal != "NO TRADE" else 0,
+                    "close_price": candles_5m[-1]["close"], "timeframe": "5min",
+                    "expiry": "5 MINUTES", "reasons": reasons, "error": None}
+                rows.append(row)
+                snapshots.append({"symbol": symbol, "captured_at_utc": datetime.now(timezone.utc).isoformat(),
+                    "price": candles_5m[-1]["close"], "candles_1m": [],
+                    "candles_5m": candles_5m[-24:], "signal": signal, "score": row["score"]})
+            except Exception as exc:
+                row = {"symbol": symbol, "signal": "DATA ERROR", "score": 0,
+                    "reasons": ["OTC candle data unavailable"], "error": str(exc)}
+                rows.append(row); errors.append({"symbol": symbol, "error": str(exc)})
+        signals = sorted([x for x in rows if x["signal"] in ("BUY", "SELL")],
+                         key=lambda x: x["score"], reverse=True)
+        result = {"market": "QUOTEX OTC", "otc": True, "market_open": True,
+            "interval": "5min", "expiry": "5 MINUTES",
+            "scanned_pairs": active_pairs, "active_pairs_this_scan": active_pairs,
+            "signals": signals, "all_signal_count": len(signals),
+            "pair_status": rows, "errors": errors, "pair_errors": errors,
+            "count": len(signals), "display_limit": len(signals),
+            "signal_basis": "LATEST FULLY CLOSED 5M CANDLES",
+            "message": f"PDF 5m engine checked {len(active_pairs)} rotating OTC pair(s).",
+            "live_snapshot": {"captured_at_utc": datetime.now(timezone.utc).isoformat(),
+                "pairs": snapshots},
+            "execution": "MANUAL_SIGNAL_ONLY",
+            "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET}}
+        SCAN_RESULT_CACHE[cache_key] = result
+        return jsonify(result)
+
     if False:  # Legacy OTC scanner disabled
         # Manual all-open-pair OTC scan; manual-only to respect the provider daily request budget.
         cache_key = ("otc_all", interval, int(time.time() // 55))
@@ -1268,29 +1314,27 @@ def max_consecutive_losses(trades):
 
 @app.get("/api/backtest/otc")
 def otc_backtest():
-    symbol = request.args.get("symbol", "XAUUSD_otc")
+    symbol = request.args.get("symbol", "EURUSD_otc")
     try:
         symbol = normalize_otc_symbol(symbol)
         limit = min(max(int(request.args.get("limit", "5000")), 100), 5000)
-        candles_1m, gaps_1m = fetch_otc_history(symbol, "1min", limit)
-        candles_5m, gaps_5m = fetch_otc_history(symbol, "5min", limit)
-        result = run_otc_backtest(candles_5m, candles_1m)
-        result.update({
-            "ok": True, "market": "QUOTEX OTC", "symbol": symbol,
-            "strategy": "5m trend/structure + 1m closed-candle confirmation",
-            "expiry": "1 minute (next 1m candle open to close)",
-            "candles": {"1min": len(candles_1m), "5min": len(candles_5m)},
-            "history_start_utc": datetime.fromtimestamp(candles_1m[0]["time"], timezone.utc).isoformat(),
-            "history_end_utc": datetime.fromtimestamp(candles_1m[-1]["time"], timezone.utc).isoformat(),
-            "provider_gaps": {"1min": gaps_1m, "5min": gaps_5m},
-            "api_requests_used": 2,
-            "note": "Historical replay only. Results exclude payout/fees and do not guarantee future performance."
-        })
+        candles5, gaps5 = fetch_otc_history(symbol, "5min", limit)
+        result = backtest_5m(candles5)
+        if "error" in result:
+            return jsonify({"ok": False, "error": result["error"], "market": "QUOTEX OTC"}), 422
+        result.update({"ok": True, "market": "QUOTEX OTC", "symbol": symbol,
+            "strategy": "Same PDF-based Japanese candlestick engine as Real Market",
+            "timeframe": "5 minutes", "expiry": "5 minutes (next 5m candle open to close)",
+            "candles": {"5min": len(candles5)},
+            "history_start_utc": datetime.fromtimestamp(candles5[0]["time"], timezone.utc).isoformat(),
+            "history_end_utc": datetime.fromtimestamp(candles5[-1]["time"], timezone.utc).isoformat(),
+            "provider_gaps": {"5min": gaps5}, "api_requests_used": 1, "payout_used": None,
+            "note": "OTC results are kept separate from Real Market. Candle-only research replay; no payout assumed."})
         for trade in result["trades"]:
             trade["symbol"] = symbol
         return jsonify(result)
     except (ValueError, RuntimeError, requests.RequestException) as e:
-        return jsonify({"ok": False, "error": str(e)}), 502
+        return jsonify({"ok": False, "error": str(e), "market": "QUOTEX OTC"}), 502
 
 
 @app.post("/api/tradingview")
