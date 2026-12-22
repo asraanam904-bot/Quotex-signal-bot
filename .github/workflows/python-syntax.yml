@@ -18,3 +18,13 @@ jobs:
         run: python -m py_compile app.py research_strategies.py pdf_candlestick_5m.py test_pdf_candlestick_5m.py
       - name: Run candlestick unit tests
         run: python -m unittest -v test_pdf_candlestick_5m
+
+      - name: Check dashboard JavaScript syntax
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          html = Path("templates/index.html").read_text()
+          script = html.split("<script>", 1)[1].split("</script>", 1)[0]
+          Path("/tmp/dashboard.js").write_text(script)
+          PY
+          node --check /tmp/dashboard.js
