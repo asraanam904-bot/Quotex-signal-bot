@@ -185,17 +185,7 @@ value="AUTO PAIR"
 readonly
 >
 
-<select id="tf">
-
-<option value="1min" selected>
-1 Minute
-</option>
-
-<option value="5min">
-5 Minutes
-</option>
-
-</select>
+<input id="tf" value="5min" readonly aria-label="5-minute analysis and expiry">
 
 </div>
 
@@ -571,106 +561,6 @@ async function runRealBacktest(){
    "<br>Period: "+data.history_start_utc+" → "+data.history_end_utc+
    "<br><small>Entry: next 5m candle open · expiry: next 5m candle close. Candle-only approximation; no payout assumed.</small>";
  }catch(e){out.textContent="Connection error while running real-market backtest.";}
-}
-
-async function runBacktest(){
-  const symbol=document.getElementById("btSymbol").value.trim();
-  const out=document.getElementById("btResult");
-  out.textContent="Downloading historical candles and replaying strategy…";
-  try{
-    const r=await fetch("/api/backtest/otc?symbol="+encodeURIComponent(symbol)+"&limit=5000",{cache:"no-store"});
-    const d=await r.json();
-    if(!r.ok||!d.ok){out.textContent="Backtest error: "+(d.error||"Request failed");return;}
-    out.innerHTML="<b>"+d.symbol+"</b><br>Signals: "+d.total_signals+
-      " • Wins: "+d.wins+" • Losses: "+d.losses+" • Ties: "+d.ties+
-      "<br>Win rate (excluding ties): "+d.win_rate+"%"+
-      "<br>Max consecutive losses: "+d.max_consecutive_losses+
-      "<br>History: "+d.candles["1min"]+" × 1m bars; "+d.candles["5min"]+" × 5m bars"+
-      "<br><small>"+d.history_start_utc+" → "+d.history_end_utc+
-      "<br>"+d.note+"</small>";
-  }catch(e){out.textContent="Connection error while running backtest.";}
-}
-
-async function runOtcResearch(){
-  const tokenInput=document.getElementById("researchToken");
-  const token=tokenInput.value.trim();
-  const out=document.getElementById("researchResult");
-  const jsonOut=document.getElementById("researchJson");
-  const button=document.getElementById("researchRunBtn");
-  if(!token){out.textContent="Enter your OTC_RESEARCH_TOKEN first.";return;}
-  button.disabled=true;
-  button.textContent="STARTING…";
-  out.textContent="Starting background research…";
-  jsonOut.textContent="";
-  try{
-    let r=await fetch("/api/research/otc",{method:"POST",cache:"no-store",headers:{"X-Research-Token":token}});
-    let d=await r.json();
-    if(!r.ok||!d.ok){out.textContent="Research error ("+r.status+"): "+(d.error||"Request failed");jsonOut.textContent=JSON.stringify(d,null,2);return;}
-    let jobId=d.job_id||null;
-    if(d.status==="completed"&&d.result){d=d.result;}
-    else {
-      out.textContent="Research running in background. Keep this page open; checking progress…";
-      while(jobId){
-        await new Promise(resolve=>setTimeout(resolve,3000));
-        r=await fetch("/api/research/otc?job_id="+encodeURIComponent(jobId),{cache:"no-store",headers:{"X-Research-Token":token}});
-        d=await r.json();
-        if(!r.ok||!d.ok){out.textContent="Research status error ("+r.status+"): "+(d.error||"Request failed");jsonOut.textContent=JSON.stringify(d,null,2);return;}
-        if(d.status==="running"){out.textContent="Research running… checking again in 3 seconds.";continue;}
-        if(d.status==="failed"){out.textContent="Research failed: "+((d.result&&d.result.error)||"Unknown error");jsonOut.textContent=JSON.stringify(d,null,2);return;}
-        d=d.result||{};
-        break;
-      }
-    }
-    const a=d.aggregate||{};
-    function metric(m){return m ? m.trades+" trades • "+m.wins+"W / "+m.losses+"L / "+m.ties+"T • "+(m.win_rate_ex_ties_percent===null?"n/a":m.win_rate_ex_ties_percent+"% win rate") : "n/a";}
-    let html="<b>"+d.market+"</b><br>Listed OTC: "+d.symbols_listed_otc+" • Eligible: "+d.eligible_symbols+" • Included: "+d.included_pairs+" • Excluded: "+(d.excluded_pairs||[]).length;
-    ["1m","5m"].forEach(function(tf){html+="<br><br><b>"+tf+" expiry — one active trade per pair</b><br>"+metric(a[tf]&&a[tf].one_active_trade_per_pair);html+="<br><b>"+tf+" expiry — all signals</b><br>"+metric(a[tf]&&a[tf].signal_level);});
-    html+="<br><br><small>API requests used: "+d.api_requests_used_this_run+" / "+d.daily_api_budget+"<br>"+(d.important_note||"")+"</small>";
-    out.innerHTML=html;
-    const report=document.getElementById("strategyAggregate");
-    const strategies=d.strategy_comparison_aggregate||{};
-    const names={ema_trend_confirmation:"EMA Trend Confirmation",breakout_retest:"Breakout + Retest",liquidity_sweep_reclaim:"Liquidity Sweep + Reclaim"};
-    let reportHtml="";
-    Object.keys(names).forEach(function(key){
-      const s=strategies[key]||{};
-      reportHtml+="<div style='padding:10px 0;border-bottom:1px solid #26344d'><b>"+names[key]+"</b>";
-      ["1m","5m"].forEach(function(tf){
-        const m=s[tf]&&s[tf].one_active_trade_per_pair;
-        reportHtml+="<br><br><b>"+tf+" expiry · executable</b><br>"+(m?(m.trades+" trades · "+m.wins+"W / "+m.losses+"L / "+m.ties+"T · "+(m.win_rate_ex_ties_percent===null?"n/a":m.win_rate_ex_ties_percent+"%")+" · max losing streak per pair "+m.max_pair_consecutive_losses):"No data");
-        ["validation","test"].forEach(function(split){
-          const q=s[tf]&&s[tf].chronological_splits&&s[tf].chronological_splits[split]&&s[tf].chronological_splits[split].one_active_trade_per_pair;
-          reportHtml+="<br>"+split+": "+(q?(q.trades+" trades · "+(q.win_rate_ex_ties_percent===null?"n/a":q.win_rate_ex_ties_percent+"%")+" · "+q.wins+"W/"+q.losses+"L/"+q.ties+"T"):"No data");
-        });
-      });
-      reportHtml+="</div>";
-    });
-    const lab=d.liquidity_parameter_lab||{};
-    const chosen=lab.selected_candidate;
-    reportHtml+="<div style='padding:12px 0'><b>Liquidity parameter lab · 5m expiry</b>";
-    if(chosen){
-      const p=chosen.parameters, v=chosen.validation, t=chosen.test, dev=chosen.development;
-      reportHtml+="<br><b>Status: "+(lab.status||"NOT EVALUATED")+"</b>";
-      reportHtml+="<br>Selected on development only: lookback "+p.lookback+", min body "+p.min_body_ratio+", sweep depth "+p.min_sweep_range_fraction;
-      reportHtml+="<br>Development: "+dev.trades+" trades · "+dev.win_rate_ex_ties_percent+"% · net/stake "+dev.estimated_net_return_per_unit_stake;
-      reportHtml+="<br>Validation: "+v.trades+" trades · "+v.win_rate_ex_ties_percent+"% · net/stake "+v.estimated_net_return_per_unit_stake;
-      reportHtml+="<br>Untouched test: "+t.trades+" trades · "+t.win_rate_ex_ties_percent+"% · net/stake "+t.estimated_net_return_per_unit_stake;
-    }else{
-      reportHtml+="<br>No parameter set passed the minimum development sample (100 trades) with a known payout. No tuned candidate selected.";
-    }
-    reportHtml+="<br><small>"+(lab.selection_basis||"")+"</small></div>";
-    const ps=d.pair_session_report||{};
-    reportHtml+="<div style='padding:12px 0'><b>Frozen V1 · Pair & UTC session report · 5m</b>";
-    reportHtml+="<br><br><b>Best pairs</b>";
-    (ps.best_pairs||[]).forEach(x=>{reportHtml+="<br>"+x.symbol+": "+x.trades+" trades · "+(x.win_rate_ex_ties_percent??"n/a")+"% · "+x.wins+"W/"+x.losses+"L/"+x.ties+"T";});
-    reportHtml+="<br><br><b>Weakest pairs</b>";
-    (ps.worst_pairs||[]).forEach(x=>{reportHtml+="<br>"+x.symbol+": "+x.trades+" trades · "+(x.win_rate_ex_ties_percent??"n/a")+"% · "+x.wins+"W/"+x.losses+"L/"+x.ties+"T";});
-    reportHtml+="<br><br><b>UTC session results</b>";
-    Object.keys(ps.utc_sessions||{}).forEach(k=>{const x=ps.utc_sessions[k];reportHtml+="<br>"+k+": "+x.trades+" trades · "+(x.win_rate_ex_ties_percent??"n/a")+"% · "+x.wins+"W/"+x.losses+"L/"+x.ties+"T";});
-    reportHtml+="<br><small>Sessions use UTC: Asia 00–07, London 07–13, New York 13–21, rollover 21–24. Historical candle-close approximation.</small></div>";
-    report.innerHTML=reportHtml||"No strategy comparison data returned.";
-    jsonOut.textContent=JSON.stringify(d,null,2);
-  }catch(e){out.textContent="Connection error while checking OTC research.";}
-  finally{tokenInput.value="";button.disabled=false;button.textContent="RUN ALL-PAIRS RESEARCH";}
 }
 
 /* TIMEFRAME CHANGE */
