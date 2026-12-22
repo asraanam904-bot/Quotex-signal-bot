@@ -458,8 +458,7 @@ d.message ||
 
 
 document.getElementById("pair").textContent =
-Scanned " + (d.scanned_pairs || []).length + " " + (selectedMarket === "real" ? "Real Market" : "OTC") + " pairs: "
-+
+"Scanned " + (d.scanned_pairs || []).length + " " + (selectedMarket === "real" ? "Real Market" : "OTC") + " pairs: " +
 (d.scanned_pairs || []).join(" • ");
 
 const scanErrors = (d.pair_errors && d.pair_errors.length ? d.pair_errors : (d.errors || [])).concat(
