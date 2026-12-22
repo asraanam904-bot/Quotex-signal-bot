@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, research/otc-history-audit, research/strategy-lab-v1, research/confluence-pullback-v1, research/pdf-candlestick-5m-only]
+    branches: [main, research/otc-history-audit, research/strategy-lab-v1, research/confluence-pullback-v1, research/pdf-candlestick-5m-only, fix/otc-dashboard-js]
 
 jobs:
   syntax:
