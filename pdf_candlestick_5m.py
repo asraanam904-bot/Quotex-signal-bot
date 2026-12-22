@@ -27,7 +27,10 @@ def detect_patterns(bars):
     """Return confirmed PDF pattern candidates from fully closed OHLC bars."""
     if len(bars) < 25: return []
     a, b, c = bars[-3], bars[-2], bars[-1]
+    # Two-candle patterns use context before the final two bars; three-candle
+    # patterns use context strictly before their first candle (no pattern-bar leakage).
     t = _trend(bars[:-2])
+    t3 = _trend(bars[:-3])
     out = []
     def add(name, direction, kind="reversal"):
         out.append({"pattern": name, "direction": direction, "kind": kind})
@@ -69,17 +72,19 @@ def detect_patterns(bars):
         add("Bearish Counterattack", "SELL")
     # Three-candle reversal patterns.
     small_b = _body(b)/_rng(b) <= .30
-    if t == "DOWN" and _red(a) and small_b and _green(c) and _v(c,"close") > _mid(a):
+    if t3 == "DOWN" and _red(a) and small_b and _green(c) and _v(c,"close") > _mid(a):
         add("Morning Star", "BUY")
-    if t == "UP" and _green(a) and small_b and _red(c) and _v(c,"close") < _mid(a):
+    if t3 == "UP" and _green(a) and small_b and _red(c) and _v(c,"close") < _mid(a):
         add("Evening Star", "SELL")
-    if t == "DOWN" and _red(a) and _green(b) and _red(c) and _v(b,"high") < _v(a,"high") and _v(b,"low") > _v(a,"low") and _v(c,"close") < _v(a,"close"):
-        add("Three Inside Up", "BUY") if _green(c) else None
-    if t == "UP" and _green(a) and _red(b) and _v(b,"high") < _v(a,"high") and _v(b,"low") > _v(a,"low") and _red(c) and _v(c,"close") < _v(a,"close"):
+    # Three Inside patterns: the second candle body is contained within the
+    # first candle body; the third candle confirms beyond the first candle open.
+    if t3 == "DOWN" and _red(a) and _green(b) and _v(b,"open") > _v(a,"close") and _v(b,"close") < _v(a,"open") and _green(c) and _v(c,"close") > _v(a,"open"):
+        add("Three Inside Up", "BUY")
+    if t3 == "UP" and _green(a) and _red(b) and _v(b,"open") < _v(a,"close") and _v(b,"close") > _v(a,"open") and _red(c) and _v(c,"close") < _v(a,"open"):
         add("Three Inside Down", "SELL")
-    if t == "DOWN" and all(_green(x) for x in (a,b,c)) and _v(b,"close") > _v(a,"close") and _v(c,"close") > _v(b,"close"):
+    if t3 == "DOWN" and all(_green(x) for x in (a,b,c)) and _v(b,"close") > _v(a,"close") and _v(c,"close") > _v(b,"close"):
         add("Three White Soldiers", "BUY", "continuation")
-    if t == "UP" and all(_red(x) for x in (a,b,c)) and _v(b,"close") < _v(a,"close") and _v(c,"close") < _v(b,"close"):
+    if t3 == "UP" and all(_red(x) for x in (a,b,c)) and _v(b,"close") < _v(a,"close") and _v(c,"close") < _v(b,"close"):
         add("Three Black Crows", "SELL", "continuation")
     # PDF's three-outside patterns are engulfing + follow-through.
     if len(bars) >= 4:
