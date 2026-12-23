@@ -3,9 +3,8 @@ import os, time, statistics, requests, secrets, threading, hmac
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
-from research_strategies import compare_strategies, compare_liquidity_parameter_lab, strategy_confluence_pullback, strategy_real_market_price_action
+from research_strategies import compare_strategies, compare_liquidity_parameter_lab
 from real_market_strategies import strategy_real_market_confluence
-from five_concepts import analyze_five_concepts
 from dual_timeframe_engine import analyze_dual_timeframe
 from news_calendar import check_news, refresh_calendar, status as news_status
 
