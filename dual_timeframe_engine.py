@@ -1,8 +1,6 @@
-"""Dual-timeframe confirmation engine: existing 11 checks + PDF candle patterns.
+"""Independent timeframe confirmation engine: existing 11 checks + PDF candle patterns.
 
-Each timeframe is evaluated independently. A signal requires >=5 distinct,
-same-direction confirmations on BOTH 1m and 5m. Extra indicators such as
-volume oscillator/histogram, MACD and Bollinger are not used as votes.
+The selected timeframe is evaluated alone and requires at least five votes.
 """
 from five_concepts import analyze_five_concepts
 from pdf_candlestick_5m import detect_patterns
@@ -101,21 +99,3 @@ def analyze_timeframe(bars):
     }
 
 
-def analyze_dual_timeframe(candles_1m, candles_5m):
-    """Require >=5 confirmations separately on 1m and 5m, same direction."""
-    one = analyze_timeframe(candles_1m)
-    five = analyze_timeframe(candles_5m)
-    d1, d5 = one["direction"], five["direction"]
-    direction = d1 if d1 in ("BUY", "SELL") and d1 == d5 else None
-    reasons = [
-        "1m: " + one["reason"] + f" ({one['confirmations']}/5 minimum)",
-        "5m: " + five["reason"] + f" ({five['confirmations']}/5 minimum)",
-    ]
-    if d1 and d5 and d1 != d5:
-        reasons.append("1m and 5m directions conflict; NO TRADE")
-    elif direction:
-        reasons.append("Both timeframes independently confirm " + direction)
-    else:
-        reasons.append("Both timeframes must independently reach 5 confirmations in the same direction")
-    score = min(99, 50 + min(one["confirmations"], 11) * 2 + min(five["confirmations"], 11) * 2) if direction else 0
-    return direction, score, reasons, {"1min": one, "5min": five}
