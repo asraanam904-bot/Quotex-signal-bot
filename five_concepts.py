@@ -175,7 +175,7 @@ def analyze_five_concepts(c5, c1):
     sell_anchor = sr_sell or fake_sell or trap_sell or sweep_high or breakout_retest_sell
     buy_structural_confirmed = bullish_structure and buy_anchor
     sell_structural_confirmed = bearish_structure and sell_anchor
-    conflict = buy_score >= 3 and sell_score >= 3
+    conflict = buy_score >= 5 and sell_score >= 5
     diagnostics = {
         "ready": True,
         "levels": {
