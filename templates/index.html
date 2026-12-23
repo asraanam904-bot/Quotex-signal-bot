@@ -409,7 +409,7 @@ function renderWatchlist(data){
  box.style.display="block";
  box.innerHTML="<b>👀 WATCHLIST — 3/4 confirmations (no signal)</b>"+
   rows.map(function(row){
-   return "<div class=\"row\"><b>"+escapeHtml(row.symbol)+"</b><span>"+escapeHtml(row.side)+" · "+escapeHtml(row.count)+"/5<br><small>"+escapeHtml(row.note)+"</small></span></div>";
+   return "<div class=\"row\"><b>"+escapeHtml(row.symbol)+"</b><span>"+escapeHtml(row.side)+" · "+escapeHtml(row.count)+(typeof row.count==="number"?"/5":"") +"<br><small>"+escapeHtml(row.note)+"</small></span></div>";
   }).join("")+
   "<div class=\"warn\">5/5 par hi BUY/SELL signal. 3/4 sirf chart/setup manually check karne ke liye.</div>";
 }
