@@ -186,7 +186,7 @@ value="AUTO PAIR"
 readonly
 >
 
-<input id="tf" value="5min" readonly aria-label="5-minute analysis and expiry">
+<select id="tf" aria-label="Signal expiry"><option value="1min" selected>1 Minute expiry</option><option value="5min">5 Minutes expiry</option></select>
 
 </div>
 
@@ -255,7 +255,7 @@ Automatic pair scanning ON
 
 ⚠️ This is a decision-aid signal engine, not a guarantee.
 No strategy can honestly guarantee a win rate.
-Real Market and OTC are tested separately using the same PDF-based 5-minute candle engine and 5-minute expiry. OTC scans rotate a small number of pairs to protect the OTCharts request quota. Signals are manual decision aids only; no automatic trade execution.
+Real Market and OTC use the same combined 11-strategy + PDF engine. Both 1m and 5m independently require at least five confirmations in the same direction. Signals are manual decision aids only; no automatic trade execution.
 
 </div>
 
@@ -280,18 +280,18 @@ function setMarket(market){
 
 function intervalSeconds(tf){
 
-return 300;
+return tf === "1min" ? 60 : 300;
 
 }
 
 
 function label(tf){
-return "5-MINUTE";
+return tf === "1min" ? "1-MINUTE" : "5-MINUTE";
 }
 
 
 function expiry(tf){
-return "5 MINUTES";
+return tf === "1min" ? "1 MINUTE" : "5 MINUTES";
 }
 
 
@@ -302,7 +302,7 @@ function updateCountdown(){
 const tf =
 document.getElementById("tf").value;
 
-const sec = 300;
+const sec = 60;
 
 const now =
 Math.floor(Date.now()/1000);
@@ -514,7 +514,7 @@ document.getElementById("sig").textContent =
 
 /* SCORE */
 
-document.getElementById("score").textContent = s.symbol + " • " + (d.interval || interval) + " • expiry " + (s.expiry || d.expiry || "") + " • Closed candle close: " + (s.close_price ?? s.price ?? "N/A");
+document.getElementById("score").textContent = s.symbol + " • 1m + 5m confirmed • expiry " + expiry(interval) + " • Closed 1m candle close: " + (s.close_price ?? s.price ?? "N/A");
 document.getElementById("alignment").style.display = "none";
 
 
@@ -584,7 +584,7 @@ function(){
 }
 );
 
-// Fixed configuration: 5-minute analysis and 5-minute expiry only.
+// Both timeframes are analyzed; selector chooses the displayed signal expiry.
 
 
 /* START */
