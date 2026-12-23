@@ -77,13 +77,16 @@ def analyze_timeframe(bars):
     buy = [name for name, direction in votes.items() if direction == "BUY"]
     sell = [name for name, direction in votes.items() if direction == "SELL"]
     direction = None
-    if len(buy) >= MIN_CONFIRMATIONS and not sell:
+    # A qualifying side needs five votes of its own. Minority opposition
+    # below five does not cancel it; if BOTH sides reach five, stand aside.
+    if len(buy) >= MIN_CONFIRMATIONS and len(sell) < MIN_CONFIRMATIONS:
         direction = "BUY"
-    elif len(sell) >= MIN_CONFIRMATIONS and not buy:
+    elif len(sell) >= MIN_CONFIRMATIONS and len(buy) < MIN_CONFIRMATIONS:
         direction = "SELL"
     reason = ("Confirmed " + direction if direction else
-              "Conflicting directions; NO TRADE" if buy and sell else
-              "Fewer than 5 aligned confirmations")
+              "Both directions reached 5 confirmations; NO TRADE" if
+              len(buy) >= MIN_CONFIRMATIONS and len(sell) >= MIN_CONFIRMATIONS else
+              "Fewer than 5 confirmations on either direction")
     return {
         "direction": direction,
         "confirmations": max(len(buy), len(sell)),
