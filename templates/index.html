@@ -514,7 +514,7 @@ document.getElementById("sig").textContent =
 
 /* SCORE */
 
-document.getElementById("score").textContent = s.symbol +  " + interval + " • " + s.confirmations + "/5 confirmations • expiry " + expiry(interval) + " • Closed candle close: " + (s.close_price ?? s.price ?? "N/A");
+document.getElementById("score").textContent = s.symbol + " • " + interval + " • " + s.confirmations + "/5 confirmations • expiry " + expiry(interval) + " • Closed candle close: " + (s.close_price ?? s.price ?? "N/A");
 document.getElementById("alignment").style.display = "none";
 
 
