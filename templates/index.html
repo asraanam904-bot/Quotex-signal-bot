@@ -228,7 +228,7 @@ Automatic pair scanning ON
 </div>
 
 <div class="card" id="liveSnapshotCard">
-  <div style="font-weight:800;margin-bottom:6px">📡 Real-market 5-minute candle snapshot</div>
+  <div style="font-weight:800;margin-bottom:6px">📡 Real-market 1m + 5m candle snapshot</div>
   <div id="liveSnapshotStatus" class="warn">Waiting for next selected-timeframe scan…</div>
   <button type="button" onclick="copyLiveSnapshot()" style="margin-top:10px">COPY LIVE DATA</button>
   <pre id="liveSnapshotJson" style="white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;font-size:11px;color:#aebbd2"></pre>
@@ -270,8 +270,8 @@ function setMarket(market){
  selectedMarket = market === "otc" ? "otc" : "real";
  document.getElementById("realTab").classList.toggle("active", selectedMarket === "real");
  document.getElementById("otcTab").classList.toggle("active", selectedMarket === "otc");
- document.querySelector(".top .sub").innerHTML = '<span class="pulse"></span>' + (selectedMarket === "real" ? "REAL MARKET" : "OTC TEST LANE") + " • PDF 5m / 5m expiry";
- document.querySelector("#liveSnapshotCard div").textContent = selectedMarket === "real" ? "📡 Real-market 5-minute candle snapshot" : "📡 OTC 5-minute candle snapshot";
+ document.querySelector(".top .sub").innerHTML = '<span class="pulse"></span>' + (selectedMarket === "real" ? "REAL MARKET" : "OTC TEST LANE") + " • 1m + 5m dual confirmation";
+ document.querySelector("#liveSnapshotCard div").textContent = selectedMarket === "real" ? "📡 Real-market 5-minute candle snapshot" : "📡 OTC 1m + 5m candle snapshot";
  run();
 }
 
@@ -608,7 +608,7 @@ updateCountdown();
 const tf =
 document.getElementById("tf").value;
 
-const sec = 300;
+const sec = 60;
 
 const u =
 Math.floor(Date.now()/1000);
