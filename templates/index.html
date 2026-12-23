@@ -142,17 +142,16 @@ margin-top:8px
 
 .pair-name{
 color:#f4f7ff;
-font-size:30px;
-font-weight:950;
+font-size:25px;
+font-weight:900;
 line-height:1.3;
-letter-spacing:.4px;
-background:linear-gradient(120deg,#17243b,#0b1220);
-border:2px solid #4b6590;
+letter-spacing:.3px;
+background:#0b1220;
+border:1px solid #33435f;
 border-radius:14px;
-padding:16px 12px;
+padding:14px 10px;
 margin-top:12px;
-overflow-wrap:anywhere;
-text-shadow:0 1px 10px #0008
+overflow-wrap:anywhere
 }
 .watchlist-title{font-size:16px;font-weight:900;color:#dbe7ff;margin-bottom:8px}
 .watch-item{border:1px solid #33435f;border-left-width:5px;border-radius:13px;padding:12px;margin-top:10px;background:#0b1220}
@@ -216,8 +215,8 @@ ANALYZE NOW
 ⚪
 </div>
 
-<div id="alignment" class="entry" style="display:none;text-align:left;line-height:1.6"></div>
 
+<div id="alignment" class="entry" style="display:none;text-align:left;line-height:1.6"></div>
 <div id="score" class="score">
 Waiting…
 </div>
@@ -305,6 +304,38 @@ return tf === "1min" ? "1-MINUTE" : "5-MINUTE";
 
 function expiry(tf){
 return tf === "1min" ? "1 MINUTE" : "5 MINUTES";
+}
+
+function renderWatchlist(data){
+ const box=document.getElementById("alignment");
+ const rows=(data.pair_status||[]).map(function(p){
+  const a=p.analysis||{};
+  const buy=Number(a.buy_confirmations||0);
+  const sell=Number(a.sell_confirmations||0);
+  if(buy>=3&&buy<=4&&buy>sell){
+   return {symbol:p.symbol,count:buy,side:"BUY WATCH",note:"Manual setup review only"};
+  }
+  if(sell>=3&&sell<=4&&sell>buy){
+   return {symbol:p.symbol,count:sell,side:"SELL WATCH",note:"Manual setup review only"};
+  }
+  if(buy>=3&&buy<=4&&sell>=3&&sell<=4){
+   return {symbol:p.symbol,count:buy+"/"+sell,side:"MIXED / WAIT",note:"Both directions have 3–4 confirmations"};
+  }
+  return null;
+ }).filter(Boolean);
+ if(!rows.length){
+  box.style.display="none";
+  box.innerHTML="";
+  return;
+ }
+ box.style.display="block";
+ box.innerHTML="<div class=\"watchlist-title\">👀 MANUAL WATCHLIST — 3/5–4/5 confirmations</div>"+
+  rows.map(function(row){
+   const sideClass=row.side==="BUY WATCH"?"buy":(row.side==="SELL WATCH"?"sell":"watch-mixed");
+   const countText=typeof row.count==="number"?row.count+"/5":row.count;
+   return "<div class=\"watch-item "+sideClass+"\"><div class=\"watch-head\"><b class=\"watch-symbol\">"+escapeHtml(row.symbol)+"</b><span class=\"watch-side\">"+escapeHtml(row.side)+" · "+escapeHtml(countText)+"</span></div><div class=\"watch-note\">"+escapeHtml(row.note)+"</div></div>";
+  }).join("")+
+  "<div class=\"warn\" style=\"margin-top:10px\">5/5 par hi signal. 3/5–4/5 sirf manual chart/setup review ke liye.</div>";
 }
 
 
@@ -397,39 +428,6 @@ async function updateNewsStatus(){
 }
 
 
-function renderWatchlist(data){
- const box=document.getElementById("alignment");
- const rows=(data.pair_status||[]).map(function(p){
-  const a=p.analysis||{};
-  const buy=Number(a.buy_confirmations||0);
-  const sell=Number(a.sell_confirmations||0);
-  if(buy>=3&&buy<=4&&buy>sell){
-   return {symbol:p.symbol,count:buy,side:"BUY WATCH",note:"Manual setup review only"};
-  }
-  if(sell>=3&&sell<=4&&sell>buy){
-   return {symbol:p.symbol,count:sell,side:"SELL WATCH",note:"Manual setup review only"};
-  }
-  if(buy>=3&&buy<=4&&sell>=3&&sell<=4){
-   return {symbol:p.symbol,count:buy+"/"+sell,side:"MIXED / WAIT",note:"Both directions have 3–4 confirmations"};
-  }
-  return null;
- }).filter(Boolean);
- if(!rows.length){
-  box.style.display="none";
-  box.innerHTML="";
-  return;
- }
- box.style.display="block";
- box.innerHTML="<div class=\"watchlist-title\">👀 MANUAL WATCHLIST — 3/5–4/5 confirmations</div>"+
-  rows.map(function(row){
-   const sideClass=row.side==="BUY WATCH"?"buy":(row.side==="SELL WATCH"?"sell":"watch-mixed");
-   const countText=typeof row.count==="number"?row.count+"/5":row.count;
-   return "<div class=\"watch-item "+sideClass+"\"><div class=\"watch-head\"><b class=\"watch-symbol\">"+escapeHtml(row.symbol)+"</b><span class=\"watch-side\">"+escapeHtml(row.side)+" · "+escapeHtml(countText)+"</span></div><div class=\"watch-note\">"+escapeHtml(row.note)+"</div></div>";
-  }).join("")+
-  "<div class=\"warn\" style=\"margin-top:10px\">5/5 par hi signal. 3/5–4/5 sirf manual chart/setup review ke liye.</div>";
-}
-
-
 /* MAIN SCAN */
 
 async function run(){
@@ -491,8 +489,8 @@ d.signals.length
 
 if(!s){
 
-document.getElementById("why").innerHTML = (d.pair_status || []).filter(function(p){return p.signal==="BUY"||p.signal==="SELL";}).map(function(p){return "<div class=\"row\"><b>"+escapeHtml(p.symbol)+"</b><b>"+p.signal+"</b></div>";}).join("") || "No BUY/SELL signals. WAIT.";
 renderWatchlist(d);
+document.getElementById("why").innerHTML = "";
 
 document.getElementById("sig").textContent =
 "⚪ NO TRADE";
@@ -562,6 +560,7 @@ document.getElementById("sig").textContent =
 
 document.getElementById("score").textContent = s.symbol + " • " + interval + " • " + s.confirmations + "/5 confirmations • expiry " + expiry(interval) + " • Closed candle close: " + (s.close_price ?? s.price ?? "N/A");
 renderWatchlist(d);
+document.getElementById("why").innerHTML = "";
 
 
 /* AUTO PAIR */
