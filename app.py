@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from research_strategies import compare_strategies, compare_liquidity_parameter_lab
 from real_market_strategies import strategy_real_market_confluence
-from dual_timeframe_engine import analyze_dual_timeframe
+from dual_timeframe_engine import analyze_timeframe
 from news_calendar import check_news, refresh_calendar, status as news_status
 
 load_dotenv()
@@ -741,21 +741,26 @@ def aggregate_closed_5m_from_1m(candles):
 
 @app.get("/api/scan")
 def scan():
-    """Scan at most eight pairs; both closed 1m and 5m engines must independently agree."""
+    """Scan up to eight pairs using ONLY the user-selected, closed timeframe."""
     market = request.args.get("market", "real").lower()
+    interval = request.args.get("interval", "1min").lower()
     if market not in ("real", "otc"):
         return jsonify({"error": "market must be real or otc"}), 400
+    if interval not in ("1min", "5min"):
+        return jsonify({"error": "interval must be 1min or 5min"}), 400
+
     venue = "quotex_live" if market == "real" else "quotex"
     market_label = "QUOTEX REAL MARKET" if market == "real" else "QUOTEX OTC"
-    bucket = int(time.time() // 60)
-    cache_key = (market, "dual_1m_5m", bucket)
+    bucket_seconds = interval_seconds(interval)
+    bucket = int(time.time() // bucket_seconds)
+    cache_key = (market, interval, bucket)
     cached = SCAN_RESULT_CACHE.get(cache_key)
     if cached:
         return jsonify(cached)
 
     try:
         symbols = get_open_quotex_live_symbols() if market == "real" else get_open_otc_symbols()
-        active_pairs = choose_scan_pairs("1min", symbols)[:8]
+        active_pairs = choose_scan_pairs(interval, symbols)[:8]
         if not active_pairs:
             raise RuntimeError("No open pairs are currently available")
     except Exception as exc:
@@ -765,29 +770,31 @@ def scan():
 
     def scan_one(symbol):
         try:
-            candles_1m = fetch_market_candles(symbol, "1min", venue=venue)
-            candles_5m = fetch_market_candles(symbol, "5min", venue=venue)
-            if len(candles_1m) < 30 or len(candles_5m) < 30:
-                raise RuntimeError("Need 30+ fully closed candles on both timeframes")
-            direction, score, reasons, diag = analyze_dual_timeframe(candles_1m, candles_5m)
+            candles = fetch_market_candles(symbol, interval, venue=venue)
+            if len(candles) < 30:
+                raise RuntimeError("Need at least 30 fully closed " + interval + " candles")
+            diag = analyze_timeframe(candles)
+            direction = diag["direction"]
             signal = direction if direction in ("BUY", "SELL") else "NO TRADE"
+            score = min(99, 50 + min(diag["confirmations"], 11) * 4) if signal != "NO TRADE" else 0
+            reasons = [diag["reason"] + f" ({diag['confirmations']}/5 minimum)"]
             if market == "real":
                 news = check_news(symbol)
                 if news.get("blocked"):
                     signal, score = "NO TRADE", 0
-                    reasons = list(reasons) + [news.get("reason", "Forex Factory news blackout")]
+                    reasons.append(news.get("reason", "Forex Factory news blackout"))
             return {
-                "symbol": symbol, "signal": signal, "score": score if signal != "NO TRADE" else 0,
-                "close_price": candles_1m[-1]["close"], "timeframe": "1min + 5min",
-                "expiry": "1 MINUTE + 5 MINUTE CONFIRMATION", "reasons": reasons,
-                "timeframes": diag, "error": None,
-                "closed_candle_time_1m": candles_1m[-1]["time"],
-                "closed_candle_time_5m": candles_5m[-1]["time"],
+                "symbol": symbol, "signal": signal, "score": score,
+                "close_price": candles[-1]["close"], "timeframe": interval,
+                "expiry": "1 MINUTE" if interval == "1min" else "5 MINUTES",
+                "reasons": reasons, "confirmations": diag["confirmations"],
+                "required": 5, "analysis": diag, "error": None,
+                "closed_candle_time": candles[-1]["time"],
                 "snapshot": {
                     "symbol": symbol, "captured_at_utc": datetime.now(timezone.utc).isoformat(),
-                    "price": candles_1m[-1]["close"], "candles_1m": candles_1m[-24:],
-                    "candles_5m": candles_5m[-24:], "signal": signal,
-                    "score": score if signal != "NO TRADE" else 0, "timeframes": diag
+                    "price": candles[-1]["close"], "candles": candles[-24:],
+                    "interval": interval, "signal": signal, "score": score,
+                    "confirmations": diag["confirmations"], "analysis": diag
                 }
             }
         except Exception as exc:
@@ -806,18 +813,19 @@ def scan():
     top = signals[:1]
     response = {
         "market": market_label, "market_open": True, "otc": market == "otc",
-        "interval": "1min + 5min", "analysis_timeframes": ["1min", "5min"],
+        "interval": interval, "analysis_timeframes": [interval],
         "scanned_pairs": active_pairs, "active_pairs_this_scan": active_pairs,
         "signals": top, "all_signal_count": len(signals), "pair_status": pair_status,
         "errors": errors, "pair_errors": errors, "count": len(top), "display_limit": 1,
-        "signal_basis": "BOTH TIMEFRAMES CLOSED; EACH HAS AT LEAST 5 DISTINCT CONFIRMATIONS",
-        "entry": "NEXT CLOSED-CANDLE UPDATE",
+        "signal_basis": interval + " CLOSED CANDLES ONLY; AT LEAST 5 CONFIRMATIONS",
+        "entry": "Wait for selected timeframe candle to close; signal is a manual decision aid.",
         "expiry_options": ["1 MINUTE", "5 MINUTES"],
-        "scan_cadence_seconds": 60, "one_signal_per_minute_bucket": True,
+        "scan_cadence_seconds": bucket_seconds, "one_signal_per_timeframe_bucket": True,
         "live_snapshot": {"captured_at_utc": datetime.now(timezone.utc).isoformat(),
-            "venue": venue, "intervals": ["1min", "5min"], "pairs": snapshots},
+            "venue": venue, "intervals": [interval], "pairs": snapshots},
         "api_budget": {"local_calls_today": DAILY_CALLS, "local_daily_budget": DAILY_BUDGET},
-        "message": str(len(active_pairs)) + " pairs scanned in parallel. Each timeframe independently needs 5 confirmations; both must agree."
+        "message": str(len(active_pairs)) + " pairs scanned. " + interval +
+                   " is evaluated independently; minimum 5 confirmations required."
     }
     SCAN_RESULT_CACHE[cache_key] = response
     if len(SCAN_RESULT_CACHE) > 100:

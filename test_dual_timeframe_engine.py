@@ -1,5 +1,6 @@
 import unittest
-from dual_timeframe_engine import analyze_timeframe, analyze_dual_timeframe
+from unittest.mock import patch
+from dual_timeframe_engine import analyze_timeframe
 
 
 def bars(n=80, step=1.0, start=100.0):
@@ -13,29 +14,47 @@ def bars(n=80, step=1.0, start=100.0):
     return rows
 
 
-class DualTimeframeTests(unittest.TestCase):
+class IndependentTimeframeTests(unittest.TestCase):
     def test_requires_30_closed_bars(self):
         result=analyze_timeframe(bars(29))
         self.assertIsNone(result["direction"])
         self.assertEqual(result["confirmations"],0)
 
-    def test_signal_requires_both_timeframes(self):
-        one=bars(80)
-        five=bars(80)
-        direction,score,reasons,diag=analyze_dual_timeframe(one,five)
-        self.assertIn(direction,(None,"BUY","SELL"))
-        self.assertGreaterEqual(diag["1min"]["required"],5)
-        self.assertGreaterEqual(diag["5min"]["required"],5)
+    @patch("dual_timeframe_engine.detect_patterns", return_value=[])
+    @patch("dual_timeframe_engine.analyze_five_concepts")
+    def test_five_buy_votes_qualify_independently(self, mock_analyze, _patterns):
+        keys=("support_resistance","ema_9_21","engulfing","pin_bar","fake_breakout",
+              "trap_setup","momentum_3_candle","rsi_14","liquidity_sweep",
+              "breakout_retest","five_candle_pattern")
+        alignment={key:{"buy":i<6,"sell":i==6} for i,key in enumerate(keys)}
+        mock_analyze.return_value=(None,None,None,{"strategy_alignment":alignment})
+        with patch("dual_timeframe_engine._strong_sr_vote", return_value=None):
+            result=analyze_timeframe(bars())
+        self.assertEqual(result["direction"],"BUY")
+        self.assertEqual(result["buy_confirmations"],5)
+        self.assertEqual(result["sell_confirmations"],1)
 
-    def test_timeframe_confirmation_threshold_is_five(self):
-        result=analyze_timeframe(bars(80))
-        self.assertEqual(result["required"],5)
+    @patch("dual_timeframe_engine.detect_patterns", return_value=[])
+    @patch("dual_timeframe_engine.analyze_five_concepts")
+    def test_four_votes_do_not_qualify(self, mock_analyze, _patterns):
+        keys=("support_resistance","ema_9_21","engulfing","pin_bar","fake_breakout",
+              "trap_setup","momentum_3_candle","rsi_14","liquidity_sweep",
+              "breakout_retest","five_candle_pattern")
+        alignment={key:{"buy":i<5,"sell":False} for i,key in enumerate(keys)}
+        mock_analyze.return_value=(None,None,None,{"strategy_alignment":alignment})
+        with patch("dual_timeframe_engine._strong_sr_vote", return_value=None):
+            result=analyze_timeframe(bars())
+        self.assertIsNone(result["direction"])
+        self.assertEqual(result["buy_confirmations"],4)
 
-    def test_pdf_engulfing_does_not_duplicate_existing_vote(self):
-        # Engine uses one existing Engulfing vote; PDF engulfing duplicates are excluded.
-        from dual_timeframe_engine import PDF_DEDUP
-        self.assertIn("Bullish Engulfing",PDF_DEDUP)
-        self.assertIn("Bearish Engulfing",PDF_DEDUP)
+    @patch("dual_timeframe_engine.detect_patterns", return_value=[
+        {"pattern":"Bullish Engulfing","direction":"BUY"}])
+    @patch("dual_timeframe_engine.analyze_five_concepts")
+    def test_pdf_engulfing_does_not_duplicate_existing_vote(self, mock_analyze, _patterns):
+        mock_analyze.return_value=(None,None,None,{"strategy_alignment":{}})
+        with patch("dual_timeframe_engine._strong_sr_vote", return_value=None):
+            result=analyze_timeframe(bars())
+        self.assertNotIn("pdf:Bullish Engulfing",result["votes"])
 
 
 if __name__=="__main__":
