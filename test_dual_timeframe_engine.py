@@ -26,12 +26,13 @@ class IndependentTimeframeTests(unittest.TestCase):
         keys=("support_resistance","ema_9_21","engulfing","pin_bar","fake_breakout",
               "trap_setup","momentum_3_candle","rsi_14","liquidity_sweep",
               "breakout_retest","five_candle_pattern")
-        alignment={key:{"buy":i<6,"sell":False} for i,key in enumerate(keys)}
+        alignment={key:{"buy":i<6,"sell":i==6} for i,key in enumerate(keys)}
         mock_analyze.return_value=(None,None,None,{"strategy_alignment":alignment})
         with patch("dual_timeframe_engine._strong_sr_vote", return_value=None):
             result=analyze_timeframe(bars())
         self.assertEqual(result["direction"],"BUY")
         self.assertEqual(result["buy_confirmations"],5)
+        self.assertEqual(result["sell_confirmations"],1)
 
     @patch("dual_timeframe_engine.detect_patterns", return_value=[])
     @patch("dual_timeframe_engine.analyze_five_concepts")
