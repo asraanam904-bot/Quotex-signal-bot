@@ -294,6 +294,30 @@ function expiry(tf){
 return tf === "1min" ? "1 MINUTE" : "5 MINUTES";
 }
 
+function renderPairDetails(pairStatus){
+  const rows = pairStatus || [];
+  const signals = rows.filter(function(p){return p.signal === "BUY" || p.signal === "SELL";});
+  const watch = [];
+  rows.forEach(function(p){
+    if(!p.analysis) return;
+    ["BUY","SELL"].forEach(function(direction){
+      const count = direction === "BUY" ? (p.analysis.buy_confirmations || 0) : (p.analysis.sell_confirmations || 0);
+      if(count === 3 || count === 4){
+        const votes = direction === "BUY" ? (p.analysis.buy_votes || []) : (p.analysis.sell_votes || []);
+        watch.push({symbol:p.symbol,direction:direction,count:count,votes:votes});
+      }
+    });
+  });
+  const signalHtml = signals.map(function(p){
+    return '<div class="row"><b>'+escapeHtml(p.symbol)+'</b><b>'+p.signal+' · '+(p.expiry||"")+'</b></div>';
+  }).join("");
+  const watchHtml = watch.map(function(p){
+    const setup = p.votes.map(function(v){return escapeHtml(String(v).replace(/^pdf:/,"PDF: "));}).join(" · ");
+    return '<div class="row"><b>'+escapeHtml(p.symbol)+'</b><b>'+p.direction+' WATCH · '+p.count+'/5</b></div><div class="muted" style="padding:0 0 10px 8px">Aligned: '+(setup||"Setup details unavailable")+'</div>';
+  }).join("");
+  return (watch.length ? '<div class="warn" style="margin-bottom:10px"><b>MANUAL WATCHLIST · 3/5–4/5</b>'+watchHtml+'</div>' : '') + (signalHtml || (watch.length ? "" : "No BUY/SELL signals. WAIT."));
+}
+
 
 /* COUNTDOWN */
 
@@ -445,7 +469,7 @@ d.signals.length
 
 if(!s){
 
-document.getElementById("why").innerHTML = (d.pair_status || []).filter(function(p){return p.signal==="BUY"||p.signal==="SELL";}).map(function(p){return "<div class=\"row\"><b>"+escapeHtml(p.symbol)+"</b><b>"+p.signal+"</b></div>";}).join("") || "No BUY/SELL signals. WAIT.";
+document.getElementById("why").innerHTML = renderPairDetails(d.pair_status);
 document.getElementById("alignment").style.display="none";
 
 document.getElementById("sig").textContent =
@@ -525,7 +549,7 @@ document.getElementById("pair").textContent = "Scanned " + (d.scanned_pairs || [
 
 /* REASONS */
 
-document.getElementById("why").innerHTML = (d.pair_status || []).filter(function(p){return p.signal==="BUY"||p.signal==="SELL";}).map(function(p){return "<div class=\"row\"><b>"+escapeHtml(p.symbol)+"</b><b>"+p.signal+" · "+(p.expiry||d.expiry||"")+"</b></div>";}).join("") || "No BUY/SELL signals. WAIT.";
+document.getElementById("why").innerHTML = renderPairDetails(d.pair_status);
 
 
 
