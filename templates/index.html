@@ -153,6 +153,18 @@ padding:14px 10px;
 margin-top:12px;
 overflow-wrap:anywhere
 }
+.watchlist-title{font-size:16px;font-weight:900;color:#dbe7ff;margin-bottom:8px}
+.watch-item{border:1px solid #33435f;border-left-width:5px;border-radius:13px;padding:12px;margin-top:10px;background:#0b1220}
+.watch-item.buy{border-color:#16a34a;background:linear-gradient(110deg,#06351e,#0b1220 72%)}
+.watch-item.sell{border-color:#ef4444;background:linear-gradient(110deg,#3a1018,#0b1220 72%)}
+.watch-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.watch-symbol{font-size:23px;font-weight:950;letter-spacing:.25px;color:#f4f7ff;overflow-wrap:anywhere}
+.watch-side{font-size:15px;font-weight:950;padding:5px 9px;border-radius:9px;white-space:nowrap}
+.watch-item.buy .watch-side{color:#86efac;background:#064e2b;border:1px solid #16a34a}
+.watch-item.sell .watch-side{color:#fca5a5;background:#58151e;border:1px solid #ef4444}
+.watch-note{font-size:12px;line-height:1.5;color:#b9c7df;margin-top:7px}
+.watch-mixed{border-color:#d6a83b;background:#30250b}
+.watch-mixed .watch-side{color:#fcd34d}
 </style>
 </head>
 
@@ -202,12 +214,11 @@ ANALYZE NOW
 <div id="sig" class="signal">
 ⚪
 </div>
-
+<div id="alignment" class="entry" style="display:none;text-align:left;line-height:1.6"></div>
 
 <div id="score" class="score">
 Waiting…
 </div>
-<div id="alignment" class="entry" style="display:none;text-align:left;line-height:1.6"></div>
 
 
 <div id="pair" class="pair pair-name">
@@ -294,28 +305,21 @@ function expiry(tf){
 return tf === "1min" ? "1 MINUTE" : "5 MINUTES";
 }
 
-function renderPairDetails(pairStatus){
-  const rows = pairStatus || [];
-  const signals = rows.filter(function(p){return p.signal === "BUY" || p.signal === "SELL";});
-  const watch = [];
-  rows.forEach(function(p){
-    if(!p.analysis) return;
-    ["BUY","SELL"].forEach(function(direction){
-      const count = direction === "BUY" ? (p.analysis.buy_confirmations || 0) : (p.analysis.sell_confirmations || 0);
-      if(count === 3 || count === 4){
-        const votes = direction === "BUY" ? (p.analysis.buy_votes || []) : (p.analysis.sell_votes || []);
-        watch.push({symbol:p.symbol,direction:direction,count:count,votes:votes});
-      }
-    });
-  });
-  const signalHtml = signals.map(function(p){
-    return '<div class="row"><b>'+escapeHtml(p.symbol)+'</b><b>'+p.signal+' · '+(p.expiry||"")+'</b></div>';
-  }).join("");
-  const watchHtml = watch.map(function(p){
-    const setup = p.votes.map(function(v){return escapeHtml(String(v).replace(/^pdf:/,"PDF: "));}).join(" · ");
-    return '<div class="row"><b>'+escapeHtml(p.symbol)+'</b><b>'+p.direction+' WATCH · '+p.count+'/5</b></div><div class="muted" style="padding:0 0 10px 8px">Aligned: '+(setup||"Setup details unavailable")+'</div>';
-  }).join("");
-  return (watch.length ? '<div class="warn" style="margin-bottom:10px"><b>MANUAL WATCHLIST · 3/5–4/5</b>'+watchHtml+'</div>' : '') + (signalHtml || (watch.length ? "" : "No BUY/SELL signals. WAIT."));
+function renderWatchlist(data){
+ const box=document.getElementById("alignment");
+ const rows=(data.pair_status||[]).map(function(p){
+  const a=p.analysis||{},buy=Number(a.buy_confirmations||0),sell=Number(a.sell_confirmations||0);
+  if(buy>=3&&buy<=4&&buy>sell)return {symbol:p.symbol,count:buy,side:"BUY WATCH",note:(a.buy_votes||[]).join(" · ")};
+  if(sell>=3&&sell<=4&&sell>buy)return {symbol:p.symbol,count:sell,side:"SELL WATCH",note:(a.sell_votes||[]).join(" · ")};
+  if(buy>=3&&buy<=4&&sell>=3&&sell<=4)return {symbol:p.symbol,count:buy+"/"+sell,side:"MIXED / WAIT",note:"BUY: "+(a.buy_votes||[]).join(" · ")+" | SELL: "+(a.sell_votes||[]).join(" · ")};
+  return null;
+ }).filter(Boolean);
+ if(!rows.length){box.style.display="none";box.innerHTML="";return;}
+ box.style.display="block";
+ box.innerHTML="<div class=\"watchlist-title\">👀 MANUAL WATCHLIST — 3/5–4/5 confirmations</div>"+
+ rows.map(function(row){const cls=row.side==="BUY WATCH"?"buy":(row.side==="SELL WATCH"?"sell":"watch-mixed"),count=typeof row.count==="number"?row.count+"/5":row.count;
+ return "<div class=\"watch-item "+cls+"\"><div class=\"watch-head\"><b class=\"watch-symbol\">"+escapeHtml(row.symbol)+"</b><span class=\"watch-side\">"+escapeHtml(row.side)+" · "+escapeHtml(count)+"</span></div><div class=\"watch-note\">Aligned: "+escapeHtml(row.note||"Setup details unavailable")+"</div></div>";}).join("")+
+ "<div class=\"warn\" style=\"margin-top:10px\">5/5 par hi signal. 3/5–4/5 sirf manual chart/setup review ke liye.</div>";
 }
 
 
@@ -469,8 +473,7 @@ d.signals.length
 
 if(!s){
 
-document.getElementById("alignment").innerHTML = renderPairDetails(d.pair_status);
-document.getElementById("alignment").style.display = "block";
+renderWatchlist(d);
 document.getElementById("why").innerHTML = "";
 
 document.getElementById("sig").textContent =
@@ -540,8 +543,7 @@ document.getElementById("sig").textContent =
 /* SCORE */
 
 document.getElementById("score").textContent = s.symbol + " • " + interval + " • " + s.confirmations + "/5 confirmations • expiry " + expiry(interval) + " • Closed candle close: " + (s.close_price ?? s.price ?? "N/A");
-document.getElementById("alignment").innerHTML = renderPairDetails(d.pair_status);
-document.getElementById("alignment").style.display = "block";
+renderWatchlist(d);
 document.getElementById("why").innerHTML = "";
 
 
@@ -552,7 +554,7 @@ document.getElementById("pair").textContent = "Scanned " + (d.scanned_pairs || [
 
 /* REASONS */
 
-document.getElementById("why").innerHTML = renderPairDetails(d.pair_status);
+document.getElementById("why").innerHTML = "";
 
 
 
