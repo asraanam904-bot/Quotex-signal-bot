@@ -384,6 +384,37 @@ async function updateNewsStatus(){
 }
 
 
+function renderWatchlist(data){
+ const box=document.getElementById("alignment");
+ const rows=(data.pair_status||[]).map(function(p){
+  const a=p.analysis||{};
+  const buy=Number(a.buy_confirmations||0);
+  const sell=Number(a.sell_confirmations||0);
+  if(buy>=3&&buy<=4&&buy>sell){
+   return {symbol:p.symbol,count:buy,side:"BUY WATCH",note:"Manual setup review only"};
+  }
+  if(sell>=3&&sell<=4&&sell>buy){
+   return {symbol:p.symbol,count:sell,side:"SELL WATCH",note:"Manual setup review only"};
+  }
+  if(buy>=3&&buy<=4&&sell>=3&&sell<=4){
+   return {symbol:p.symbol,count:buy+"/"+sell,side:"MIXED / WAIT",note:"Both directions have 3–4 confirmations"};
+  }
+  return null;
+ }).filter(Boolean);
+ if(!rows.length){
+  box.style.display="none";
+  box.innerHTML="";
+  return;
+ }
+ box.style.display="block";
+ box.innerHTML="<b>👀 WATCHLIST — 3/4 confirmations (no signal)</b>"+
+  rows.map(function(row){
+   return "<div class=\"row\"><b>"+escapeHtml(row.symbol)+"</b><span>"+escapeHtml(row.side)+" · "+escapeHtml(row.count)+"/5<br><small>"+escapeHtml(row.note)+"</small></span></div>";
+  }).join("")+
+  "<div class=\"warn\">5/5 par hi BUY/SELL signal. 3/4 sirf chart/setup manually check karne ke liye.</div>";
+}
+
+
 /* MAIN SCAN */
 
 async function run(){
@@ -446,7 +477,7 @@ d.signals.length
 if(!s){
 
 document.getElementById("why").innerHTML = (d.pair_status || []).filter(function(p){return p.signal==="BUY"||p.signal==="SELL";}).map(function(p){return "<div class=\"row\"><b>"+escapeHtml(p.symbol)+"</b><b>"+p.signal+"</b></div>";}).join("") || "No BUY/SELL signals. WAIT.";
-document.getElementById("alignment").style.display="none";
+renderWatchlist(d);
 
 document.getElementById("sig").textContent =
 "⚪ NO TRADE";
@@ -515,7 +546,7 @@ document.getElementById("sig").textContent =
 /* SCORE */
 
 document.getElementById("score").textContent = s.symbol + " • " + interval + " • " + s.confirmations + "/5 confirmations • expiry " + expiry(interval) + " • Closed candle close: " + (s.close_price ?? s.price ?? "N/A");
-document.getElementById("alignment").style.display = "none";
+renderWatchlist(d);
 
 
 /* AUTO PAIR */
