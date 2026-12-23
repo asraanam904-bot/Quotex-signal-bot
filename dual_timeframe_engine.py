@@ -66,13 +66,20 @@ def analyze_timeframe(bars):
         if direction not in ("BUY", "SELL") or name in PDF_DEDUP:
             continue
         pdf_votes.append((name, direction))
-    # Each unique PDF pattern counts once. Avoid double counting identical
-    # pattern names if detector variants ever emit duplicates.
+    # PDF patterns often describe overlapping versions of the same final
+    # candle formation (for example Harami + Counterattack). Treat the whole
+    # PDF detector output as ONE confirmation at most. If it reports mixed
+    # directions, it is ambiguous and contributes no directional vote.
+    unique_pdf = []
     seen = set()
     for name, direction in pdf_votes:
         if name not in seen:
-            votes["pdf:" + name] = direction
+            unique_pdf.append((name, direction))
             seen.add(name)
+    pdf_directions = {direction for _, direction in unique_pdf}
+    if len(pdf_directions) == 1 and unique_pdf:
+        cluster_direction = next(iter(pdf_directions))
+        votes["pdf:pattern_cluster"] = cluster_direction
 
     buy = [name for name, direction in votes.items() if direction == "BUY"]
     sell = [name for name, direction in votes.items() if direction == "SELL"]
@@ -96,7 +103,7 @@ def analyze_timeframe(bars):
         "votes": votes,
         "buy_votes": buy,
         "sell_votes": sell,
-        "pdf_patterns": [{"pattern": n, "direction": d} for n, d in pdf_votes],
+        "pdf_patterns": [{"pattern": n, "direction": d} for n, d in unique_pdf],
         "support_resistance": votes["support_resistance"],
         "reason": reason,
     }

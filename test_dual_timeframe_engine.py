@@ -22,7 +22,7 @@ class IndependentTimeframeTests(unittest.TestCase):
 
     @patch("dual_timeframe_engine.detect_patterns", return_value=[])
     @patch("dual_timeframe_engine.analyze_five_concepts")
-    def test_five_buy_votes_qualify_independently(self, mock_analyze, _patterns):
+    def test_five_buy_votes_qualify_with_one_opposing_vote(self, mock_analyze, _patterns):
         keys=("support_resistance","ema_9_21","engulfing","pin_bar","fake_breakout",
               "trap_setup","momentum_3_candle","rsi_14","liquidity_sweep",
               "breakout_retest","five_candle_pattern")
@@ -55,6 +55,30 @@ class IndependentTimeframeTests(unittest.TestCase):
         with patch("dual_timeframe_engine._strong_sr_vote", return_value=None):
             result=analyze_timeframe(bars())
         self.assertNotIn("pdf:Bullish Engulfing",result["votes"])
+
+    @patch("dual_timeframe_engine.detect_patterns", return_value=[
+        {"pattern":"Bearish Harami","direction":"SELL"},
+        {"pattern":"Bearish Counterattack","direction":"SELL"}])
+    @patch("dual_timeframe_engine.analyze_five_concepts")
+    def test_overlapping_pdf_patterns_count_as_one_confirmation(self, mock_analyze, _patterns):
+        mock_analyze.return_value=(None,None,None,{"strategy_alignment":{}})
+        with patch("dual_timeframe_engine._strong_sr_vote", return_value=None):
+            result=analyze_timeframe(bars())
+        self.assertEqual(result["sell_confirmations"],1)
+        self.assertEqual(result["votes"]["pdf:pattern_cluster"],"SELL")
+        self.assertEqual(len(result["pdf_patterns"]),2)
+
+    @patch("dual_timeframe_engine.detect_patterns", return_value=[
+        {"pattern":"Hammer","direction":"BUY"},
+        {"pattern":"Evening Star","direction":"SELL"}])
+    @patch("dual_timeframe_engine.analyze_five_concepts")
+    def test_conflicting_pdf_patterns_add_no_confirmation(self, mock_analyze, _patterns):
+        mock_analyze.return_value=(None,None,None,{"strategy_alignment":{}})
+        with patch("dual_timeframe_engine._strong_sr_vote", return_value=None):
+            result=analyze_timeframe(bars())
+        self.assertEqual(result["buy_confirmations"],0)
+        self.assertEqual(result["sell_confirmations"],0)
+        self.assertNotIn("pdf:pattern_cluster",result["votes"])
 
 
 if __name__=="__main__":
