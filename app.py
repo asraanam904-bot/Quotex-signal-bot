@@ -656,7 +656,7 @@ def choose_scan_pairs(interval, available_symbols=None):
     if not symbols:
         raise RuntimeError("No open Quotex OTC forex pairs")
     bucket = int(time.time() // interval_seconds(interval))
-    slots = min(8, len(symbols))  # Scan up to 8 pairs per market per 5m bucket
+    slots = min(4, len(symbols))  # Scan at most 4 pairs per market per timeframe bucket
     start = bucket % len(symbols)
     return [symbols[(start + i) % len(symbols)] for i in range(slots)]
 
@@ -760,7 +760,7 @@ def scan():
 
     try:
         symbols = get_open_quotex_live_symbols() if market == "real" else get_open_otc_symbols()
-        active_pairs = choose_scan_pairs(interval, symbols)[:8]
+        active_pairs = choose_scan_pairs(interval, symbols)[:4]
         if not active_pairs:
             raise RuntimeError("No open pairs are currently available")
     except Exception as exc:
@@ -802,7 +802,7 @@ def scan():
                     "reasons": ["Candle data unavailable: " + str(exc)], "error": str(exc)}
 
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=min(8, len(active_pairs))) as pool:
+    with ThreadPoolExecutor(max_workers=min(4, len(active_pairs))) as pool:
         rows = list(pool.map(scan_one, active_pairs))
 
     pair_status = [{k: v for k, v in row.items() if k != "snapshot"} for row in rows]
