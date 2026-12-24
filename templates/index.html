@@ -520,15 +520,13 @@ else{
 
 if(s.signal === "BUY"){
 
-document.getElementById("sig").textContent =
-"🟢 BUY";
+document.getElementById("sig").innerHTML = "🟢 BUY<br><span style=\"display:block;font-size:22px;margin-top:8px;overflow-wrap:anywhere\">"+escapeHtml(s.symbol)+"</span>";
 
 }
 
 else if(s.signal === "SELL"){
 
-document.getElementById("sig").textContent =
-"🔴 SELL";
+document.getElementById("sig").innerHTML = "🔴 SELL<br><span style=\"display:block;font-size:22px;margin-top:8px;overflow-wrap:anywhere\">"+escapeHtml(s.symbol)+"</span>";
 
 }
 
